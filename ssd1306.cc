@@ -1,8 +1,17 @@
 //---------------------------------------------------------------------------
 
 #include "ssd1306.h"
+
+//---------------------------------------------------------------------------
+
+#if JAVELIN_DISPLAY_DRIVER == 1306
+
+//---------------------------------------------------------------------------
+
 #include "javelin/button_script_manager.h"
+#include "javelin/clamp.h"
 #include "javelin/clock.h"
+#include "javelin/common/canvas/monochrome.h"
 #include "javelin/console.h"
 #include "javelin/font/monochrome/font.h"
 #include "javelin/hal/display.h"
@@ -13,7 +22,162 @@
 #include <string.h>
 
 //---------------------------------------------------------------------------
-#if JAVELIN_DISPLAY_DRIVER == 1306
+
+class Ssd1306::Ssd1306Availability
+#if JAVELIN_SPLIT
+    : public SplitTxHandler,
+      public SplitRxHandler
+#endif
+{
+public:
+  void operator=(bool value) { available = value; }
+  bool operator!() const { return !available; }
+  operator bool() const { return available; }
+
+private:
+  bool available = true; // During startup scripts, the frame buffer may
+                         // need to be written.
+                         // Setting this to available will permit
+                         // the slave OLED to be updated until the first
+                         // availability packet comes in.
+  bool dirty = true;
+
+  void UpdateBuffer(TxBuffer &buffer);
+  void OnDataReceived(const void *data, size_t length);
+  void OnReceiveConnectionReset() { available = false; }
+  void OnTransmitConnectionReset() { dirty = true; }
+};
+
+class Ssd1306::Ssd1306Control
+#if JAVELIN_SPLIT
+    : public SplitTxHandler,
+      public SplitRxHandler
+#endif
+{
+public:
+  void Update();
+  void SetScreenOn(bool on) {
+    if (on != data.screenOn) {
+      data.screenOn = on;
+      dirtyFlag |= DIRTY_FLAG_SCREEN_ON;
+    }
+  }
+  void SetContrast(uint8_t value) {
+    if (value != data.contrast) {
+      data.contrast = value;
+      dirtyFlag |= DIRTY_FLAG_CONTRAST;
+    }
+  }
+
+private:
+  struct Ssd1306ControlTxRxData {
+    bool screenOn = true;
+    uint8_t contrast = 0xff;
+  };
+
+  uint8_t dirtyFlag;
+  Ssd1306ControlTxRxData data;
+
+  static constexpr int DIRTY_FLAG_SCREEN_ON = 1;
+  static constexpr int DIRTY_FLAG_CONTRAST = 2;
+
+  void UpdateBuffer(TxBuffer &buffer);
+  void OnDataReceived(const void *data, size_t length);
+  void OnTransmitConnectionReset();
+};
+
+class Ssd1306::Ssd1306Data
+#if JAVELIN_SPLIT
+    : public SplitTxHandler,
+      public SplitRxHandler
+#endif
+{
+public:
+  Ssd1306Availability available;
+  Ssd1306Control control;
+
+  void SetDrawColor(int color) { canvas.SetDrawColor(color); }
+
+  void Initialize();
+
+  // None of these will take effect until Update() is called.
+  void Clear();
+  void DrawLine(int x0, int y0, int x1, int y1);
+  void DrawRect(int left, int top, int right, int bottom);
+  void DrawBitmapImage(int x, int y, int width, int height,
+                       const uint8_t *data);
+  void DrawLuminanceRange(int x, int y, int width, int height,
+                          const uint8_t *data, int min, int max);
+  void DrawText(int x, int y, const Font *font, TextAlignment alignment,
+                const char *text);
+  void SetPixel(uint32_t x, uint32_t y);
+
+  void DrawPaperTape(const StenoStroke *strokes, size_t length);
+  void DrawStenoLayout(StenoStroke stroke);
+  void DrawWpm(int wpm);
+  void DrawStrokes(int strokes);
+
+  void Update();
+
+private:
+  Canvas canvas;
+
+  bool InitializeSsd1306();
+
+  void UpdateBuffer(TxBuffer &buffer);
+  void OnTransmitConnectionReset() { canvas.dirty = true; }
+  void OnDataReceived(const void *data, size_t length);
+};
+
+//---------------------------------------------------------------------------
+
+#if JAVELIN_SPLIT
+Ssd1306::Ssd1306Data &Ssd1306::GetInstance() {
+  if (Split::IsMaster()) {
+    return instances[0];
+  } else {
+    return instances[1];
+  }
+}
+#else
+Ssd1306::Ssd1306Data &Ssd1306::GetInstance() { return instances[0]; }
+#endif
+
+void Ssd1306::Initialize() { GetInstance().Initialize(); }
+
+void Ssd1306::Update() { GetInstance().Update(); }
+
+void Ssd1306::DrawPaperTape(int displayId, const StenoStroke *strokes,
+                            size_t length) {
+  instances[displayId].DrawPaperTape(strokes, length);
+}
+
+void Ssd1306::DrawStenoLayout(int displayId, StenoStroke stroke) {
+  instances[displayId].DrawStenoLayout(stroke);
+}
+
+void Ssd1306::DrawText(int displayId, int x, int y, const Font *font,
+                       TextAlignment alignment, const char *text) {
+  instances[displayId].DrawText(x, y, font, alignment, text);
+}
+
+void Ssd1306::RegisterMasterHandlers() {
+#if JAVELIN_SPLIT
+  Split::RegisterRxHandler(SplitHandlerId::DISPLAY_AVAILABLE,
+                           &instances[1].available);
+  Split::RegisterTxHandler(&instances[1]);
+  Split::RegisterTxHandler(&instances[1].control);
+#endif
+}
+
+void Ssd1306::RegisterSlaveHandlers() {
+#if JAVELIN_SPLIT
+  Split::RegisterTxHandler(&instances[1].available);
+  Split::RegisterRxHandler(SplitHandlerId::DISPLAY_DATA, &instances[1]);
+  Split::RegisterRxHandler(SplitHandlerId::DISPLAY_CONTROL,
+                           &instances[1].control);
+#endif
+}
 
 //---------------------------------------------------------------------------
 
@@ -102,10 +266,6 @@ bool Ssd1306::SendCommandList(const uint8_t *commands, size_t length) {
 }
 
 void Ssd1306::SendCommandListDma(const uint8_t *commands, size_t length) {
-  JAVELIN_OLED_I2C->hw->enable = 0;
-  JAVELIN_OLED_I2C->hw->tar = JAVELIN_OLED_I2C_ADDRESS;
-  JAVELIN_OLED_I2C->hw->enable = 1;
-
   // Start of data.
   uint16_t *d = dmaBuffer;
   for (size_t i = 0; i < length; ++i) {
@@ -117,8 +277,12 @@ void Ssd1306::SendCommandListDma(const uint8_t *commands, size_t length) {
 }
 
 bool Ssd1306::IsI2cTxReady() {
-  return (JAVELIN_OLED_I2C->hw->raw_intr_stat &
-          I2C_IC_RAW_INTR_STAT_TX_EMPTY_BITS) != 0;
+  if (JAVELIN_OLED_I2C->hw->raw_intr_stat & I2C_IC_RAW_INTR_STAT_TX_ABRT_BITS) {
+    (void)JAVELIN_OLED_I2C->hw->clr_tx_abrt;
+  }
+  const uint32_t status = JAVELIN_OLED_I2C->hw->status;
+  return (status & (I2C_IC_STATUS_ACTIVITY_BITS | I2C_IC_STATUS_TFE_BITS)) ==
+         I2C_IC_STATUS_TFE_BITS;
 }
 
 void Ssd1306::WaitForI2cTxReady() {
@@ -146,57 +310,25 @@ void Ssd1306::PrintInfo() {
 //---------------------------------------------------------------------------
 
 void Ssd1306::Ssd1306Data::SetPixel(uint32_t x, uint32_t y) {
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
+  if (!available) {
     return;
   }
-
-  const size_t bitIndex = x * JAVELIN_DISPLAY_HEIGHT + y;
-  uint8_t *p = &buffer8[bitIndex / 8];
-  if (drawColor) {
-    *p |= 1 << (bitIndex & 7);
-  } else {
-    *p &= ~(1 << (bitIndex & 7));
-  }
+  canvas.dirty = true;
+  canvas.SetPixel(x, y);
 }
 
 void Ssd1306::Ssd1306Data::Clear() {
   if (!available) {
     return;
   }
-  dirty = true;
-  Mem::Clear(buffer32);
+  canvas.Clear();
 }
 
 void Ssd1306::Ssd1306Data::DrawLine(int x0, int y0, int x1, int y1) {
   if (!available) {
     return;
   }
-  dirty = true;
-
-  // Use balanced Bresenham's line algorithm:
-  // https://en.wikipedia.org/wiki/Bresenham's_line_algorithm
-  const int dx = abs(x1 - x0);
-  const int sx = x0 < x1 ? 1 : -1;
-  const int dy = -abs(y1 - y0);
-  const int sy = y0 < y1 ? 1 : -1;
-  int error = dx + dy;
-
-  while (true) {
-    SetPixel(x0, y0);
-    if (x0 == x1 && y0 == y1) {
-      return;
-    }
-
-    const int e2 = 2 * error;
-    if (e2 >= dy) {
-      error += dy;
-      x0 += sx;
-    }
-    if (e2 <= dx) {
-      error += dx;
-      y0 += sy;
-    }
-  }
+  canvas.DrawLine(x0, y0, x1, y1);
 }
 
 void Ssd1306::Ssd1306Data::DrawRect(int left, int top, int right, int bottom) {
@@ -204,53 +336,7 @@ void Ssd1306::Ssd1306Data::DrawRect(int left, int top, int right, int bottom) {
     return;
   }
 
-  if (right < 0 || bottom < 0 || left >= JAVELIN_DISPLAY_WIDTH ||
-      top >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-  if (left < 0) {
-    left = 0;
-  }
-  if (right >= JAVELIN_DISPLAY_WIDTH) {
-    right = JAVELIN_DISPLAY_WIDTH;
-  }
-  int width = right - left;
-
-  if (top < 0) {
-    top = 0;
-  }
-  if (bottom >= JAVELIN_DISPLAY_HEIGHT) {
-    bottom = JAVELIN_DISPLAY_HEIGHT;
-  }
-
-  dirty = true;
-
-  uint8_t *p = &buffer8[left * (JAVELIN_DISPLAY_HEIGHT / 8) + (top >> 3)];
-
-  const int startY = top & -8;
-  const int endY = (bottom + 7) & -8;
-
-  for (int y = startY; y < endY; y += 8) {
-    int mask = 0xff;
-    if (y < top) {
-      mask &= mask << (top - y);
-    }
-    if (y + 8 > bottom) {
-      mask &= mask >> (y + 8 - bottom);
-    }
-    uint8_t *row = p;
-    for (int x = 0; x < width; ++x) {
-      int pixels = *row;
-      if (drawColor) {
-        pixels |= mask;
-      } else {
-        pixels &= ~mask;
-      }
-      *row = pixels;
-      row += JAVELIN_DISPLAY_HEIGHT / 8;
-    }
-    p++;
-  }
+  canvas.DrawRect(left, top, right, bottom);
 }
 
 void Ssd1306::Ssd1306Data::DrawBitmapImage(int x, int y, int width, int height,
@@ -258,80 +344,7 @@ void Ssd1306::Ssd1306Data::DrawBitmapImage(int x, int y, int width, int height,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  if (y + height <= 0) {
-    return;
-  }
-
-  size_t bytesPerColumn = (height + 7) >> 3;
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    data -= bytesPerColumn * x;
-    x = 0;
-  }
-
-  dirty = true;
-
-  const int startY = y >> 3;
-  const int yShift = y & 7;
-  const int endY = (y + height + 7) >> 3;
-
-  uint8_t *p = &buffer8[x * (JAVELIN_DISPLAY_HEIGHT / 8)];
-
-  const int endX = x + width;
-  if (endX > JAVELIN_DISPLAY_WIDTH) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-
-  while (width > 0) {
-    const uint8_t *column = data;
-    data += bytesPerColumn;
-
-    if (startY >= 0) {
-      const int bits = column[0] << yShift;
-      int pixels = p[startY];
-      if (drawColor) {
-        pixels |= bits;
-      } else {
-        pixels &= ~bits;
-      }
-      p[startY] = pixels;
-    }
-
-    for (int yy = startY + 1; yy < endY; ++yy) {
-      ++column;
-      if (yy >= JAVELIN_DISPLAY_HEIGHT / 8) {
-        break;
-      }
-      if (yy < 0) {
-        continue;
-      }
-
-      int bits = (column[-1] >> (8 - yShift));
-      if (column < data) {
-        bits |= column[0] << yShift;
-      }
-      int pixels = p[yy];
-      if (drawColor) {
-        pixels |= bits;
-      } else {
-        pixels &= ~bits;
-      }
-      p[yy] = pixels;
-    }
-
-    p += JAVELIN_DISPLAY_HEIGHT / 8;
-    --width;
-  }
+  canvas.DrawBitmapImage(x, y, width, height, data);
 }
 
 void Ssd1306::Ssd1306Data::DrawLuminanceRange(int x, int y, int width,
@@ -340,56 +353,7 @@ void Ssd1306::Ssd1306Data::DrawLuminanceRange(int x, int y, int width,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  const int imageWidth = width;
-  if (y < 0) {
-    height += y;
-    if (height <= 0) {
-      return;
-    }
-    data -= y * width;
-    y = 0;
-  }
-  if (height > JAVELIN_DISPLAY_HEIGHT - y) {
-    height = JAVELIN_DISPLAY_HEIGHT - y;
-  }
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    data -= x;
-    x = 0;
-  }
-  if (width > JAVELIN_DISPLAY_WIDTH - x) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-  const int dataAdvance = imageWidth - width;
-
-  dirty = true;
-  uint8_t *p = &buffer8[x * (JAVELIN_DISPLAY_HEIGHT / 8)];
-
-  for (int yy = 0; yy < height; ++yy, data += dataAdvance) {
-    const uint32_t yyy = y + yy;
-    uint8_t *px = p + (yyy >> 3);
-    const int bit = 1 << (yyy & 7);
-    for (int xx = 0; xx < width; ++xx, px += (JAVELIN_DISPLAY_HEIGHT / 8)) {
-      const uint32_t v = *data++;
-      if (min <= v && v < max) {
-        if (drawColor) {
-          *px |= bit;
-        } else {
-          *px &= ~bit;
-        }
-      }
-    }
-  }
+  canvas.DrawLuminanceRange(x, y, width, height, data, min, max);
 }
 
 void Ssd1306::Ssd1306Data::DrawText(int x, int y, const Font *font,
@@ -397,35 +361,22 @@ void Ssd1306::Ssd1306Data::DrawText(int x, int y, const Font *font,
   if (!available) {
     return;
   }
+  canvas.DrawText(x, y, font, alignment, text);
+}
 
-  Utf8Pointer utf8p(text);
-  y -= font->baseline;
+void Ssd1306::Ssd1306Data::DrawPaperTape(const StenoStroke *strokes,
+                                         size_t length) {
+  canvas.DrawPaperTape(strokes, length, Split::IsMaster() ? 0 : 1);
+}
 
-  switch (alignment) {
-  case TextAlignment::LEFT:
-    break;
-  case TextAlignment::MIDDLE:
-    x -= font->GetStringWidth(text) >> 1;
-    break;
-  case TextAlignment::RIGHT:
-    x -= font->GetStringWidth(text);
-    break;
-  }
+void Ssd1306::Ssd1306Data::DrawWpm(int wpm) { canvas.DrawWpm(wpm); }
 
-  for (;;) {
-    const uint32_t c = *utf8p++;
-    if (c == 0) {
-      return;
-    }
+void Ssd1306::Ssd1306Data::DrawStrokes(int strokes) {
+  canvas.DrawStrokes(strokes);
+}
 
-    const uint8_t *data = font->GetCharacterData(c);
-    if (data) {
-      uint32_t width = font->GetCharacterWidth(c);
-      DrawBitmapImage(x, y, width, font->height, data);
-      x += width;
-    }
-    x += font->spacing;
-  }
+void Ssd1306::Ssd1306Data::DrawStenoLayout(StenoStroke stroke) {
+  canvas.DrawStenoLayout(stroke);
 }
 
 void Ssd1306::Ssd1306Data::Update() {
@@ -435,41 +386,37 @@ void Ssd1306::Ssd1306Data::Update() {
 
   control.Update();
 
-  if (!dirty || dma4->IsBusy() || !IsI2cTxReady()) {
+  if (!canvas.dirty || dma4->IsBusy() || !IsI2cTxReady()) {
     return;
   }
 
   ButtonScriptManager::GetInstance().ExecuteScript(
       ButtonScriptId::DISPLAY_OVERLAY);
 
-  dirty = false;
-
-  JAVELIN_OLED_I2C->hw->enable = 0;
-  JAVELIN_OLED_I2C->hw->tar = JAVELIN_OLED_I2C_ADDRESS;
-  JAVELIN_OLED_I2C->hw->enable = 1;
+  canvas.dirty = false;
 
   // Start of data.
   uint16_t *d = dmaBuffer;
   *d++ = 0x40;
 
 #if JAVELIN_OLED_ROTATION == 0 || JAVELIN_OLED_ROTATION == 180
-  const uint8_t *s = buffer8;
+  const uint8_t *s = canvas.buffer8;
   // Copy the frame buffer to DMA to the display.
   for (size_t i = 0; i < JAVELIN_OLED_WIDTH * JAVELIN_OLED_HEIGHT / 8; ++i) {
     *d++ = *s++;
   }
 #elif JAVELIN_OLED_ROTATION == 90 || JAVELIN_OLED_ROTATION == 270
-  for (int frameBufferY = JAVELIN_DISPLAY_HEIGHT - 1; frameBufferY >= 0;
+  for (int frameBufferY = JAVELIN_OLED_WIDTH - 1; frameBufferY >= 0;
        --frameBufferY) {
     const int shift = ~frameBufferY & 7;
 
-    const uint8_t *s = &buffer8[frameBufferY / 8];
+    const uint8_t *s = &canvas.buffer8[frameBufferY / 8];
 
     for (size_t y = 0; y < JAVELIN_OLED_HEIGHT / 8; ++y) {
       uint32_t pixelValue = 0;
       for (size_t i = 0; i < 8; ++i) {
         pixelValue = (pixelValue >> 1) | ((*s << shift) & 0x80);
-        s += JAVELIN_DISPLAY_HEIGHT / 8;
+        s += JAVELIN_OLED_WIDTH / 8;
       }
       *d++ = pixelValue;
     }
@@ -571,7 +518,7 @@ void Ssd1306::Ssd1306Data::Initialize() {
 
   // Update a black screen to avoid initial noise on the display.
   WaitForI2cTxReady();
-  dirty = true;
+  canvas.dirty = true;
   Update();
 }
 
@@ -602,8 +549,11 @@ void Ssd1306::Ssd1306Availability::UpdateBuffer(TxBuffer &buffer) {
   if (!dirty) {
     return;
   }
+  if (!buffer.Add(SplitHandlerId::DISPLAY_AVAILABLE, &available,
+                  sizeof(bool))) {
+    return;
+  }
   dirty = false;
-  buffer.Add(SplitHandlerId::DISPLAY_AVAILABLE, &available, sizeof(bool));
 }
 
 void Ssd1306::Ssd1306Availability::OnDataReceived(const void *data,
@@ -615,8 +565,10 @@ void Ssd1306::Ssd1306Control::UpdateBuffer(TxBuffer &buffer) {
   if (dirtyFlag == 0) {
     return;
   }
+  if (!buffer.Add(SplitHandlerId::DISPLAY_CONTROL, &data, sizeof(data))) {
+    return;
+  }
   dirtyFlag = 0;
-  buffer.Add(SplitHandlerId::DISPLAY_CONTROL, &data, sizeof(data));
 }
 
 void Ssd1306::Ssd1306Control::OnDataReceived(const void *data, size_t length) {
@@ -639,16 +591,19 @@ void Ssd1306::Ssd1306Control::OnTransmitConnectionReset() {
 }
 
 void Ssd1306::Ssd1306Data::UpdateBuffer(TxBuffer &buffer) {
-  if (!dirty || !available) {
+  if (!canvas.dirty || !available) {
     return;
   }
-  dirty = false;
-  buffer.Add(SplitHandlerId::DISPLAY_DATA, buffer8, sizeof(buffer8));
+  if (!buffer.Add(SplitHandlerId::DISPLAY_DATA, canvas.buffer8,
+                  sizeof(canvas.buffer8))) {
+    return;
+  }
+  canvas.dirty = false;
 }
 
 void Ssd1306::Ssd1306Data::OnDataReceived(const void *data, size_t length) {
-  dirty = true;
-  memcpy(buffer8, data, sizeof(buffer8));
+  canvas.dirty = true;
+  memcpy(canvas.buffer8, data, sizeof(canvas.buffer8));
 }
 
 //---------------------------------------------------------------------------
@@ -683,8 +638,7 @@ void Display::SetContrast(int displayId, int contrast) {
 #else
   displayId = 0;
 #endif
-  Ssd1306::instances[displayId].control.SetContrast(contrast > 255 ? 255
-                                                                   : contrast);
+  Ssd1306::instances[displayId].control.SetContrast(Clamp(contrast, 0, 255));
 }
 
 void Display::DrawPixel(int displayId, int x, int y) {
@@ -696,7 +650,6 @@ void Display::DrawPixel(int displayId, int x, int y) {
   displayId = 0;
 #endif
 
-  Ssd1306::instances[displayId].dirty = true;
   Ssd1306::instances[displayId].SetPixel(x, y);
 }
 
@@ -786,7 +739,7 @@ void Display::SetDrawColor(int displayId, int color) {
 #else
   displayId = 0;
 #endif
-  Ssd1306::instances[displayId].drawColor = color != 0;
+  Ssd1306::instances[displayId].SetDrawColor(color);
 }
 
 //---------------------------------------------------------------------------

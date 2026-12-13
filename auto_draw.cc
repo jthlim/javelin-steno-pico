@@ -142,21 +142,21 @@ void StenoStrokeCapture::DrawWpm(int displayId) {
 
   char buffer[16];
   Str::Sprintf(buffer, "%d", newWpm);
-#if JAVELIN_DISPLAY_WIDTH >= 130 && JAVELIN_DISPLAY_HEIGHT >= 128
+#if JAVELIN_CANVAS_WIDTH >= 130 && JAVELIN_CANVAS_HEIGHT >= 128
   const Font *font = &Font::HUGE_DIGITS;
-#elif JAVELIN_DISPLAY_WIDTH >= 64
+#elif JAVELIN_CANVAS_WIDTH >= 64
   const Font *font = &Font::LARGE_DIGITS;
 #else
   const Font *font = &Font::MEDIUM_DIGITS;
 #endif
-  DisplayDriver::DrawText(displayId, JAVELIN_DISPLAY_WIDTH / 2,
-                          JAVELIN_DISPLAY_HEIGHT / 2 - font->height / 2 +
+  DisplayDriver::DrawText(displayId, JAVELIN_CANVAS_WIDTH / 2,
+                          JAVELIN_CANVAS_HEIGHT / 2 - font->height / 2 +
                               3 * font->baseline / 4,
                           font, TextAlignment::MIDDLE, buffer);
 
   font = &Font::DEFAULT;
-  DisplayDriver::DrawText(displayId, JAVELIN_DISPLAY_WIDTH / 2,
-                          JAVELIN_DISPLAY_HEIGHT * 3 / 4 + font->baseline / 2,
+  DisplayDriver::DrawText(displayId, JAVELIN_CANVAS_WIDTH / 2,
+                          JAVELIN_CANVAS_HEIGHT * 3 / 4 + font->baseline / 2,
                           font, TextAlignment::MIDDLE, "wpm");
 }
 
@@ -166,26 +166,26 @@ void StenoStrokeCapture::DrawStrokes(int displayId) {
   char buffer[16];
   Str::Sprintf(buffer, "%zu", strokeCount);
 
-#if JAVELIN_DISPLAY_WIDTH >= 130 && JAVELIN_DISPLAY_HEIGHT >= 128
+#if JAVELIN_CANVAS_WIDTH >= 130 && JAVELIN_CANVAS_HEIGHT >= 128
   const Font *font =
       Str::Length(buffer) <= 3 ? &Font::HUGE_DIGITS : &Font::LARGE_DIGITS;
-#elif JAVELIN_DISPLAY_WIDTH >= 128
+#elif JAVELIN_CANVAS_WIDTH >= 128
   const Font *font = &Font::LARGE_DIGITS;
-#elif JAVELIN_DISPLAY_WIDTH >= 64
+#elif JAVELIN_CANVAS_WIDTH >= 64
   const Font *font =
       Str::Length(buffer) <= 3 ? &Font::LARGE_DIGITS : &Font::MEDIUM_DIGITS;
 #else
   const Font *font =
       Str::Length(buffer) <= 2 ? &Font::MEDIUM_DIGITS : &Font::SMALL_DIGITS;
 #endif
-  DisplayDriver::DrawText(displayId, JAVELIN_DISPLAY_WIDTH / 2,
-                          JAVELIN_DISPLAY_HEIGHT / 2 - font->height / 2 +
+  DisplayDriver::DrawText(displayId, JAVELIN_CANVAS_WIDTH / 2,
+                          JAVELIN_CANVAS_HEIGHT / 2 - font->height / 2 +
                               3 * font->baseline / 4,
                           font, TextAlignment::MIDDLE, buffer);
 
   font = &Font::DEFAULT;
-  DisplayDriver::DrawText(displayId, JAVELIN_DISPLAY_WIDTH / 2,
-                          JAVELIN_DISPLAY_HEIGHT * 3 / 4 + font->baseline / 2,
+  DisplayDriver::DrawText(displayId, JAVELIN_CANVAS_WIDTH / 2,
+                          JAVELIN_CANVAS_HEIGHT * 3 / 4 + font->baseline / 2,
                           font, TextAlignment::MIDDLE, "strokes");
 }
 

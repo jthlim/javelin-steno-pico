@@ -1,7 +1,16 @@
 //---------------------------------------------------------------------------
 
 #include "st7789.h"
+
+//---------------------------------------------------------------------------
+
+#if JAVELIN_DISPLAY_DRIVER == 7789
+
+//---------------------------------------------------------------------------
+
 #include "javelin/button_script_manager.h"
+#include "javelin/clamp.h"
+#include "javelin/common/canvas/rgb565.h"
 #include "javelin/console.h"
 #include "javelin/font/monochrome/font.h"
 #include "javelin/hal/display.h"
@@ -14,10 +23,6 @@
 #include <hardware/spi.h>
 #include <pico/time.h>
 #include <string.h>
-
-//---------------------------------------------------------------------------
-
-#if JAVELIN_DISPLAY_DRIVER == 7789
 
 //---------------------------------------------------------------------------
 
@@ -38,6 +43,188 @@ enum class St7789Command : uint8_t {
   SET_INTERFACE_PIXEL_FORMAT = 0x3a,
   SET_DISPLAY_BRIGHTNESS = 0x51,
 };
+
+//---------------------------------------------------------------------------
+
+class St7789::St7789Availability
+#if JAVELIN_SPLIT
+    : public SplitTxHandler,
+      public SplitRxHandler
+#endif
+{
+public:
+  void operator=(bool value) { available = value; }
+  bool operator!() const { return !available; }
+  operator bool() const { return available; }
+
+private:
+  bool available = true; // During startup scripts, the frame buffer may
+                         // need to be written.
+                         // Setting this to available will permit
+                         // the slave screen to be updated until the first
+                         // availability packet comes in.
+  bool dirty = true;
+
+  void UpdateBuffer(TxBuffer &buffer);
+  void OnDataReceived(const void *data, size_t length);
+  void OnReceiveConnectionReset() { available = false; }
+  void OnTransmitConnectionReset() { dirty = true; }
+};
+
+class St7789::St7789Control
+#if JAVELIN_SPLIT
+    : public SplitTxHandler,
+      public SplitRxHandler
+#endif
+{
+public:
+  void Update();
+  void SetScreenOn(bool on) {
+    if (on != data.screenOn) {
+      data.screenOn = on;
+      dirtyFlag |= DIRTY_FLAG_SCREEN_ON;
+    }
+  }
+  void SetContrast(uint8_t value) {
+    if (value != data.contrast) {
+      data.contrast = value;
+      dirtyFlag |= DIRTY_FLAG_CONTRAST;
+    }
+  }
+
+private:
+  struct St7789ControlTxRxData {
+    bool screenOn = true;
+    uint8_t contrast = 0xff;
+  };
+
+  uint8_t dirtyFlag;
+  St7789ControlTxRxData data;
+
+  static constexpr int DIRTY_FLAG_SCREEN_ON = 1;
+  static constexpr int DIRTY_FLAG_CONTRAST = 2;
+
+  void UpdateBuffer(TxBuffer &buffer);
+  void OnDataReceived(const void *data, size_t length);
+  void OnTransmitConnectionReset();
+};
+
+class St7789::St7789Data
+#if JAVELIN_SPLIT
+    : public SplitTxHandler,
+      public SplitRxHandler
+#endif
+{
+public:
+  St7789Availability available;
+  St7789Control control;
+  size_t txRxOffset;
+
+  void Initialize();
+
+  void SetDrawColor(int color) { canvas.SetDrawColor(color); }
+  void SetDrawColor(int r, int g, int b) { canvas.SetDrawColor(r, g, b); }
+
+  // None of these will take effect until Update() is called.
+  void Clear();
+  void DrawLine(int x0, int y0, int x1, int y1);
+  void DrawRect(int left, int top, int right, int bottom);
+  void DrawBitmapImage(int x, int y, int width, int height,
+                       const uint8_t *data);
+  void DrawLuminanceImage(int x, int y, int width, int height,
+                          const uint8_t *data);
+  void DrawRgb332Image(int x, int y, int width, int height,
+                       const uint8_t *data);
+  void DrawRgb565Image(int x, int y, int width, int height,
+                       const uint8_t *data);
+  void DrawRgb888Image(int x, int y, int width, int height,
+                       const uint8_t *data);
+  void DrawAlpha8Image(int x, int y, int width, int height,
+                       const uint8_t *data);
+  void DrawArgb1555Image(int x, int y, int width, int height,
+                         const uint8_t *data);
+  void DrawRgba8888Image(int x, int y, int width, int height,
+                         const uint8_t *data);
+  void DrawLuminanceRange(int x, int y, int width, int height,
+                          const uint8_t *data, int min, int max);
+  void DrawText(int x, int y, const Font *font, TextAlignment alignment,
+                const char *text);
+  void SetPixel(uint32_t x, uint32_t y);
+
+  void RunConwayStep();
+
+  void DrawPaperTape(const StenoStroke *strokes, size_t length);
+  void DrawStenoLayout(StenoStroke stroke);
+  void DrawWpm(int wpm);
+  void DrawStrokes(int strokes);
+
+  void Update();
+
+private:
+  struct RunConwayStepThreadData;
+
+  Canvas canvas;
+
+  void SendScreenData() const;
+
+  void UpdateBuffer(TxBuffer &buffer);
+  void OnTransmitConnectionReset() { canvas.dirty = true; }
+  void OnDataReceived(const void *data, size_t length);
+};
+
+//---------------------------------------------------------------------------
+
+#if JAVELIN_SPLIT
+St7789::St7789Data &St7789::GetInstance() {
+  if (Split::IsMaster()) {
+    return instances[0];
+  } else {
+    return instances[1];
+  }
+}
+#else
+St7789::St7789Data &St7789::GetInstance() { return instances[0]; }
+#endif
+
+void St7789::Initialize() { GetInstance().Initialize(); }
+
+void St7789::Update() { GetInstance().Update(); }
+
+void St7789::DrawPaperTape(int displayId, const StenoStroke *strokes,
+                           size_t length) {
+  instances[displayId].DrawPaperTape(strokes, length);
+}
+
+void St7789::DrawStenoLayout(int displayId, StenoStroke stroke) {
+  instances[displayId].DrawStenoLayout(stroke);
+}
+
+void St7789::DrawText(int displayId, int x, int y, const Font *font,
+                      TextAlignment alignment, const char *text) {
+  instances[displayId].DrawText(x, y, font, alignment, text);
+}
+
+void St7789::RunConwayStep(int displayId) {
+  instances[displayId].RunConwayStep();
+}
+
+void St7789::RegisterMasterHandlers() {
+#if JAVELIN_SPLIT
+  Split::RegisterRxHandler(SplitHandlerId::DISPLAY_AVAILABLE,
+                           &instances[1].available);
+  Split::RegisterTxHandler(&instances[1]);
+  Split::RegisterTxHandler(&instances[1].control);
+#endif
+}
+
+void St7789::RegisterSlaveHandlers() {
+#if JAVELIN_SPLIT
+  Split::RegisterTxHandler(&instances[1].available);
+  Split::RegisterRxHandler(SplitHandlerId::DISPLAY_DATA, &instances[1]);
+  Split::RegisterRxHandler(SplitHandlerId::DISPLAY_CONTROL,
+                           &instances[1].control);
+#endif
+}
 
 //---------------------------------------------------------------------------
 
@@ -143,8 +330,8 @@ void St7789::St7789Data::Initialize() {
   constexpr int xOffset = (240 - JAVELIN_DISPLAY_SCREEN_WIDTH) / 2;
   constexpr int yOffset = (320 - JAVELIN_DISPLAY_SCREEN_HEIGHT) / 2;
 #elif JAVELIN_DISPLAY_ROTATION == 90
-  constexpr int xOffset = (320 - JAVELIN_DISPLAY_WIDTH) / 2;
-  constexpr int yOffset = (240 - JAVELIN_DISPLAY_HEIGHT) / 2;
+  constexpr int xOffset = (320 - JAVELIN_CANVAS_WIDTH) / 2;
+  constexpr int yOffset = (240 - JAVELIN_CANVAS_HEIGHT) / 2;
   static const uint8_t memoryDataAccess =
       0xa0; // Bottom to top, left to right, Reverse.
   SendCommand(St7789Command::MEMORY_DATA_ACCESS_CONTROL, &memoryDataAccess, 1);
@@ -155,8 +342,8 @@ void St7789::St7789Data::Initialize() {
       0xc0; // Bottom to top, right to left, normal.
   SendCommand(St7789Command::MEMORY_DATA_ACCESS_CONTROL, &memoryDataAccess, 1);
 #elif JAVELIN_DISPLAY_ROTATION == 270
-  constexpr int xOffset = (320 - JAVELIN_DISPLAY_WIDTH) / 2;
-  constexpr int yOffset = (240 - JAVELIN_DISPLAY_HEIGHT) / 2;
+  constexpr int xOffset = (320 - JAVELIN_CANVAS_WIDTH) / 2;
+  constexpr int yOffset = (240 - JAVELIN_CANVAS_HEIGHT) / 2;
   static const uint8_t memoryDataAccess =
       0x60; // Top to bottom, right to left, Reverse.
   SendCommand(St7789Command::MEMORY_DATA_ACCESS_CONTROL, &memoryDataAccess, 1);
@@ -167,11 +354,11 @@ void St7789::St7789Data::Initialize() {
   SendCommand(St7789Command::DISPLAY_INVERSION_ON);
   SendCommand(St7789Command::SET_DISPLAY_MODE_NORMAL, NULL, 0);
 
-  SetLR(xOffset, xOffset + JAVELIN_DISPLAY_WIDTH - 1);
-  SetTB(yOffset, yOffset + JAVELIN_DISPLAY_HEIGHT - 1);
+  SetLR(xOffset, xOffset + JAVELIN_CANVAS_WIDTH - 1);
+  SetTB(yOffset, yOffset + JAVELIN_CANVAS_HEIGHT - 1);
 
   dma4->destination = &spi_get_hw(JAVELIN_DISPLAY_SPI)->dr;
-  dma4->count = sizeof(buffer32) / 2;
+  dma4->count = sizeof(canvas.buffer32) / 2;
   constexpr PicoDmaControl dmaControl = {
       .enable = true,
       .dataSize = PicoDmaControl::DataSize::HALF_WORD,
@@ -214,25 +401,22 @@ void St7789::PrintInfo() {
 //---------------------------------------------------------------------------
 
 void St7789::St7789Data::SetPixel(uint32_t x, uint32_t y) {
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  const size_t pixelIndex = y * JAVELIN_DISPLAY_WIDTH + x;
-  buffer16[pixelIndex] = drawColor565;
+  canvas.dirty = true;
+  canvas.SetPixel(x, y);
 }
 
 void St7789::St7789Data::Clear() {
-  static int zero = 0;
-
   if (!available) {
     return;
   }
-  dirty = true;
+
+  static int zero = 0;
+
+  canvas.dirty = true;
 
   dma5->source = &zero;
-  dma5->destination = buffer32;
-  dma5->count = sizeof(buffer32) / 4;
+  dma5->destination = canvas.buffer32;
+  dma5->count = sizeof(canvas.buffer32) / 4;
   constexpr PicoDmaControl dmaControl = {
       .enable = true,
       .dataSize = PicoDmaControl::DataSize::WORD,
@@ -250,67 +434,14 @@ void St7789::St7789Data::DrawLine(int x0, int y0, int x1, int y1) {
   if (!available) {
     return;
   }
-  dirty = true;
-
-  // Use balanced Bresenham's line algorithm:
-  // https://en.wikipedia.org/wiki/Bresenham's_line_algorithm
-  const int dx = abs(x1 - x0);
-  const int sx = x0 < x1 ? 1 : -1;
-  const int dy = -abs(y1 - y0);
-  const int sy = y0 < y1 ? 1 : -1;
-  int error = dx + dy;
-
-  while (true) {
-    SetPixel(x0, y0);
-    if (x0 == x1 && y0 == y1) {
-      return;
-    }
-
-    const int e2 = 2 * error;
-    if (e2 >= dy) {
-      error += dy;
-      x0 += sx;
-    }
-    if (e2 <= dx) {
-      error += dx;
-      y0 += sy;
-    }
-  }
+  canvas.DrawLine(x0, y0, x1, y1);
 }
 
 void St7789::St7789Data::DrawRect(int left, int top, int right, int bottom) {
   if (!available) {
     return;
   }
-
-  if (right < 0 || bottom < 0 || left >= JAVELIN_DISPLAY_WIDTH ||
-      top >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-  if (left < 0) {
-    left = 0;
-  }
-  if (right >= JAVELIN_DISPLAY_WIDTH) {
-    right = JAVELIN_DISPLAY_WIDTH;
-  }
-  const int width = right - left;
-
-  if (top < 0) {
-    top = 0;
-  }
-  if (bottom >= JAVELIN_DISPLAY_HEIGHT) {
-    bottom = JAVELIN_DISPLAY_HEIGHT;
-  }
-
-  dirty = true;
-
-  uint16_t *p = &buffer16[top * JAVELIN_DISPLAY_WIDTH + left];
-  for (int y = top; y < bottom; y++) {
-    for (int x = 0; x < width; ++x) {
-      p[x] = drawColor565;
-    }
-    p += JAVELIN_DISPLAY_WIDTH;
-  }
+  canvas.DrawRect(left, top, right, bottom);
 }
 
 void St7789::St7789Data::DrawBitmapImage(int x, int y, int width, int height,
@@ -318,53 +449,7 @@ void St7789::St7789Data::DrawBitmapImage(int x, int y, int width, int height,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  if (y + height <= 0) {
-    return;
-  }
-
-  const size_t bytesPerColumn = (height + 7) >> 3;
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    data -= bytesPerColumn * x;
-    x = 0;
-  }
-
-  dirty = true;
-
-  uint16_t *p = &buffer16[x];
-
-  const int endX = x + width;
-  if (endX > JAVELIN_DISPLAY_WIDTH) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-
-  while (width > 0) {
-    for (int yy = 0, topY = y; yy < bytesPerColumn; ++yy, topY += 8) {
-      int v = *data++;
-#pragma GCC unroll 8
-      for (int i = 0; i < 8; ++i) {
-        if (v & (1 << i)) {
-          const uint32_t pixelY = topY + i;
-          if (pixelY < JAVELIN_DISPLAY_HEIGHT) {
-            p[pixelY * JAVELIN_DISPLAY_WIDTH] = drawColor565;
-          }
-        }
-      }
-    }
-
-    p++;
-    --width;
-  }
+  canvas.DrawBitmapImage(x, y, width, height, data);
 }
 
 void St7789::St7789Data::DrawLuminanceImage(int x, int y, int width, int height,
@@ -372,48 +457,7 @@ void St7789::St7789Data::DrawLuminanceImage(int x, int y, int width, int height,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  const int imageWidth = width;
-  if (y < 0) {
-    height += y;
-    if (height <= 0) {
-      return;
-    }
-    data -= y * width;
-    y = 0;
-  }
-  if (height > JAVELIN_DISPLAY_HEIGHT - y) {
-    height = JAVELIN_DISPLAY_HEIGHT - y;
-  }
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    data -= x;
-    x = 0;
-  }
-  if (width > JAVELIN_DISPLAY_WIDTH - x) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-  const int dataAdvance = imageWidth - width;
-
-  dirty = true;
-
-  uint16_t *p = &buffer16[y * JAVELIN_DISPLAY_WIDTH + x];
-  const int bufferAdvance = JAVELIN_DISPLAY_WIDTH - width;
-
-  for (; height > 0; --height, data += dataAdvance, p += bufferAdvance) {
-    for (int xx = 0; xx < width; ++xx) {
-      *p++ = drawColor.Scale(*data++).To565();
-    }
-  }
+  canvas.DrawLuminanceImage(x, y, width, height, data);
 }
 
 void St7789::St7789Data::DrawRgb332Image(int x, int y, int width, int height,
@@ -421,52 +465,7 @@ void St7789::St7789Data::DrawRgb332Image(int x, int y, int width, int height,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  const int imageWidth = width;
-  if (y < 0) {
-    height += y;
-    if (height <= 0) {
-      return;
-    }
-    data -= y * width;
-    y = 0;
-  }
-  if (height > JAVELIN_DISPLAY_HEIGHT - y) {
-    height = JAVELIN_DISPLAY_HEIGHT - y;
-  }
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    data -= x;
-    x = 0;
-  }
-  if (width > JAVELIN_DISPLAY_WIDTH - x) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-  const int dataAdvance = imageWidth - width;
-
-  dirty = true;
-
-  uint16_t *p = &buffer16[y * JAVELIN_DISPLAY_WIDTH + x];
-  const int bufferAdvance = JAVELIN_DISPLAY_WIDTH - width;
-
-  for (; height > 0; --height, data += dataAdvance, p += bufferAdvance) {
-    for (int xx = 0; xx < width; ++xx) {
-      const uint32_t v = *data++;
-      const uint32_t r = (v >> 5) & 7;
-      const uint32_t g = (v >> 2) & 7;
-      const uint32_t b = v & 3;
-      *p++ = (r << 13) | (g << 8) | (b << 3);
-    }
-  }
+  canvas.DrawRgb332Image(x, y, width, height, data);
 }
 
 void St7789::St7789Data::DrawRgb565Image(int x, int y, int width, int height,
@@ -476,7 +475,7 @@ void St7789::St7789Data::DrawRgb565Image(int x, int y, int width, int height,
   }
 
   // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
+  if (x >= JAVELIN_CANVAS_WIDTH || y >= JAVELIN_CANVAS_HEIGHT) {
     return;
   }
 
@@ -490,8 +489,8 @@ void St7789::St7789Data::DrawRgb565Image(int x, int y, int width, int height,
     rgbData -= y * width;
     y = 0;
   }
-  if (height > JAVELIN_DISPLAY_HEIGHT - y) {
-    height = JAVELIN_DISPLAY_HEIGHT - y;
+  if (height > JAVELIN_CANVAS_HEIGHT - y) {
+    height = JAVELIN_CANVAS_HEIGHT - y;
   }
 
   if (x < 0) {
@@ -502,13 +501,13 @@ void St7789::St7789Data::DrawRgb565Image(int x, int y, int width, int height,
     rgbData -= x;
     x = 0;
   }
-  if (width > JAVELIN_DISPLAY_WIDTH - x) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
+  if (width > JAVELIN_CANVAS_WIDTH - x) {
+    width = JAVELIN_CANVAS_WIDTH - x;
   }
 
-  dirty = true;
+  canvas.dirty = true;
 
-  uint16_t *p = &buffer16[y * JAVELIN_DISPLAY_WIDTH + x];
+  uint16_t *p = &canvas.buffer16[y * JAVELIN_CANVAS_WIDTH + x];
 
   dma5->count = width;
   constexpr PicoDmaControl dmaControl = {
@@ -526,7 +525,7 @@ void St7789::St7789Data::DrawRgb565Image(int x, int y, int width, int height,
     dma5->source = rgbData;
     dma5->destinationTrigger = p;
     rgbData += imageWidth;
-    p += JAVELIN_DISPLAY_WIDTH;
+    p += JAVELIN_CANVAS_WIDTH;
     dma5->WaitUntilComplete();
     --height;
   }
@@ -537,51 +536,7 @@ void St7789::St7789Data::DrawRgb888Image(int x, int y, int width, int height,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  const int imageWidth = width;
-  const Color *rgbData = (const Color *)data;
-  if (y < 0) {
-    height += y;
-    if (height <= 0) {
-      return;
-    }
-    rgbData -= y * width;
-    y = 0;
-  }
-  if (height > JAVELIN_DISPLAY_HEIGHT - y) {
-    height = JAVELIN_DISPLAY_HEIGHT - y;
-  }
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    rgbData -= x;
-    x = 0;
-  }
-
-  if (width > JAVELIN_DISPLAY_WIDTH - x) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-  const int dataAdvance = imageWidth - width;
-
-  dirty = true;
-
-  uint16_t *p = &buffer16[y * JAVELIN_DISPLAY_WIDTH + x];
-  const int bufferAdvance = JAVELIN_DISPLAY_WIDTH - width;
-
-  for (; height > 0; --height, rgbData += dataAdvance, p += bufferAdvance) {
-    for (int xx = 0; xx < width; ++xx) {
-      *p++ = rgbData->To565();
-      ++rgbData;
-    }
-  }
+  canvas.DrawRgb888Image(x, y, width, height, data);
 }
 
 void St7789::St7789Data::DrawAlpha8Image(int x, int y, int width, int height,
@@ -589,57 +544,7 @@ void St7789::St7789Data::DrawAlpha8Image(int x, int y, int width, int height,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  const int imageWidth = width;
-  if (y < 0) {
-    height += y;
-    if (height <= 0) {
-      return;
-    }
-    data -= y * width;
-    y = 0;
-  }
-  if (height > JAVELIN_DISPLAY_HEIGHT - y) {
-    height = JAVELIN_DISPLAY_HEIGHT - y;
-  }
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    data -= x;
-    x = 0;
-  }
-  if (width > JAVELIN_DISPLAY_WIDTH - x) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-  const int dataAdvance = imageWidth - width;
-
-  dirty = true;
-
-  uint16_t *p = &buffer16[y * JAVELIN_DISPLAY_WIDTH + x];
-  const int bufferAdvance = JAVELIN_DISPLAY_WIDTH - width;
-
-  for (; height > 0; --height, data += dataAdvance, p += bufferAdvance) {
-    for (int xx = 0; xx < width; ++xx) {
-      const uint32_t a = *data++;
-      if (a != 0) {
-        if (a == 255) {
-          *p = drawColor565;
-        } else {
-          const Color c = Color::From565(*p);
-          *p = c.Blend(drawColor, a).To565();
-        }
-      }
-      ++p;
-    }
-  }
+  canvas.DrawAlpha8Image(x, y, width, height, data);
 }
 
 void St7789::St7789Data::DrawArgb1555Image(int x, int y, int width, int height,
@@ -647,54 +552,7 @@ void St7789::St7789Data::DrawArgb1555Image(int x, int y, int width, int height,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  const int imageWidth = width;
-  const uint16_t *rgbData = (const uint16_t *)data;
-  if (y < 0) {
-    height += y;
-    if (height <= 0) {
-      return;
-    }
-    rgbData -= y * width;
-    y = 0;
-  }
-  if (height > JAVELIN_DISPLAY_HEIGHT - y) {
-    height = JAVELIN_DISPLAY_HEIGHT - y;
-  }
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    rgbData -= x;
-    x = 0;
-  }
-  if (width > JAVELIN_DISPLAY_WIDTH - x) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-  const int dataAdvance = imageWidth - width;
-
-  dirty = true;
-
-  uint16_t *p = &buffer16[y * JAVELIN_DISPLAY_WIDTH + x];
-  const int bufferAdvance = JAVELIN_DISPLAY_WIDTH - width;
-
-  for (; height > 0; --height, rgbData += dataAdvance, p += bufferAdvance) {
-    for (int xx = 0; xx < width; ++xx) {
-      const uint16_t v = *rgbData++;
-      if (v & 0x8000) {
-        // Convert argb1555 to rgb565
-        *p = ((v << 1) & 0xffc0) | (v & 0x1f);
-      }
-      ++p;
-    }
-  }
+  canvas.DrawArgb1555Image(x, y, width, height, data);
 }
 
 void St7789::St7789Data::DrawRgba8888Image(int x, int y, int width, int height,
@@ -702,52 +560,7 @@ void St7789::St7789Data::DrawRgba8888Image(int x, int y, int width, int height,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  const int imageWidth = width;
-  const ColorRgba *rgbaData = (const ColorRgba *)data;
-  if (y < 0) {
-    height += y;
-    if (height <= 0) {
-      return;
-    }
-    rgbaData -= y * width;
-    y = 0;
-  }
-  if (height > JAVELIN_DISPLAY_HEIGHT - y) {
-    height = JAVELIN_DISPLAY_HEIGHT - y;
-  }
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    rgbaData -= x;
-    x = 0;
-  }
-
-  if (width > JAVELIN_DISPLAY_WIDTH - x) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-  const int dataAdvance = imageWidth - width;
-
-  dirty = true;
-
-  uint16_t *p = &buffer16[y * JAVELIN_DISPLAY_WIDTH + x];
-  const int bufferAdvance = JAVELIN_DISPLAY_WIDTH - width;
-
-  for (; height > 0; --height, rgbaData += dataAdvance, p += bufferAdvance) {
-    for (int xx = 0; xx < width; ++xx) {
-      const Color c = Color::From565(*p);
-      *p++ = c.Blend(*rgbaData, rgbaData->a).To565();
-      ++rgbaData;
-    }
-  }
+  canvas.DrawRgba8888Image(x, y, width, height, data);
 }
 
 void St7789::St7789Data::DrawLuminanceRange(int x, int y, int width, int height,
@@ -756,52 +569,7 @@ void St7789::St7789Data::DrawLuminanceRange(int x, int y, int width, int height,
   if (!available) {
     return;
   }
-
-  // It's all off the screen.
-  if (x >= JAVELIN_DISPLAY_WIDTH || y >= JAVELIN_DISPLAY_HEIGHT) {
-    return;
-  }
-
-  const int imageWidth = width;
-  if (y < 0) {
-    height += y;
-    if (height <= 0) {
-      return;
-    }
-    data -= y * width;
-    y = 0;
-  }
-  if (height > JAVELIN_DISPLAY_HEIGHT - y) {
-    height = JAVELIN_DISPLAY_HEIGHT - y;
-  }
-
-  if (x < 0) {
-    width += x;
-    if (width <= 0) {
-      return;
-    }
-    data -= x;
-    x = 0;
-  }
-  if (width > JAVELIN_DISPLAY_WIDTH - x) {
-    width = JAVELIN_DISPLAY_WIDTH - x;
-  }
-  const int dataAdvance = imageWidth - width;
-
-  dirty = true;
-
-  uint16_t *p = &buffer16[y * JAVELIN_DISPLAY_WIDTH + x];
-  const int bufferAdvance = JAVELIN_DISPLAY_WIDTH - width;
-
-  for (; height > 0; --height, data += dataAdvance, p += bufferAdvance) {
-    for (int xx = 0; xx < width; ++xx) {
-      const uint32_t v = *data++;
-      if (min <= v && v < max) {
-        *p = drawColor565;
-      }
-      ++p;
-    }
-  }
+  canvas.DrawLuminanceRange(x, y, width, height, data, min, max);
 }
 
 void St7789::St7789Data::DrawText(int x, int y, const Font *font,
@@ -809,36 +577,19 @@ void St7789::St7789Data::DrawText(int x, int y, const Font *font,
   if (!available) {
     return;
   }
-
-  Utf8Pointer utf8p(text);
-  y -= font->baseline;
-
-  switch (alignment) {
-  case TextAlignment::LEFT:
-    break;
-  case TextAlignment::MIDDLE:
-    x -= font->GetStringWidth(text) >> 1;
-    break;
-  case TextAlignment::RIGHT:
-    x -= font->GetStringWidth(text);
-    break;
-  }
-
-  for (;;) {
-    const uint32_t c = *utf8p++;
-    if (c == 0) {
-      return;
-    }
-
-    const uint8_t *data = font->GetCharacterData(c);
-    if (data) {
-      const uint32_t width = font->GetCharacterWidth(c);
-      DrawBitmapImage(x, y, width, font->height, data);
-      x += width;
-    }
-    x += font->spacing;
-  }
+  canvas.DrawText(x, y, font, alignment, text);
 }
+
+void St7789::St7789Data::DrawPaperTape(const StenoStroke *strokes,
+                                       size_t length) {
+  // Not implemented
+}
+
+void St7789::St7789Data::DrawStenoLayout(StenoStroke stroke) {
+  // Not implemented
+}
+
+//---------------------------------------------------------------------------
 
 struct St7789::St7789Data::RunConwayStepThreadData
     : public JavelinMallocAllocate {
@@ -852,10 +603,10 @@ struct St7789::St7789Data::RunConwayStepThreadData
   int startY;
   int endY;
 
-  uint16_t lastLineBuffer[JAVELIN_DISPLAY_WIDTH];
-  RgbaThresholds conwayBuffers[3][JAVELIN_DISPLAY_WIDTH + 2];
-  uint16_t outputBuffer0[JAVELIN_DISPLAY_WIDTH];
-  uint16_t outputBuffer1[JAVELIN_DISPLAY_WIDTH];
+  uint16_t lastLineBuffer[JAVELIN_CANVAS_WIDTH];
+  RgbaThresholds conwayBuffers[3][JAVELIN_CANVAS_WIDTH + 2];
+  uint16_t outputBuffer0[JAVELIN_CANVAS_WIDTH];
+  uint16_t outputBuffer1[JAVELIN_CANVAS_WIDTH];
 
   static void SetBuffer(RgbaThresholds *output, const uint16_t *input,
                         size_t length) {
@@ -905,10 +656,10 @@ struct St7789::St7789Data::RunConwayStepThreadData
   void Run() {
     uint16_t *rowOutput = outputBuffer0;
 
-    SetBuffer(conwayBuffers[0], buffer + startYm1 * JAVELIN_DISPLAY_WIDTH,
-              JAVELIN_DISPLAY_WIDTH);
-    SetBuffer(conwayBuffers[1], buffer + startY * JAVELIN_DISPLAY_WIDTH,
-              JAVELIN_DISPLAY_WIDTH);
+    SetBuffer(conwayBuffers[0], buffer + startYm1 * JAVELIN_CANVAS_WIDTH,
+              JAVELIN_CANVAS_WIDTH);
+    SetBuffer(conwayBuffers[1], buffer + startY * JAVELIN_CANVAS_WIDTH,
+              JAVELIN_CANVAS_WIDTH);
 
     RgbaThresholds *lm1 = conwayBuffers[0];
     RgbaThresholds *l = conwayBuffers[1];
@@ -917,13 +668,13 @@ struct St7789::St7789Data::RunConwayStepThreadData
     asm volatile(".align 2");
 
     for (size_t y = startY; y < endY; ++y) {
-      const uint16_t *row = buffer + y * JAVELIN_DISPLAY_WIDTH;
+      const uint16_t *row = buffer + y * JAVELIN_CANVAS_WIDTH;
       const uint16_t *nextLineRgb565 =
           (y == endY - 1) ? lastLineBuffer
-                          : &buffer[(y + 1) * JAVELIN_DISPLAY_WIDTH];
-      SetBuffer(lp1, nextLineRgb565, JAVELIN_DISPLAY_WIDTH);
+                          : &buffer[(y + 1) * JAVELIN_CANVAS_WIDTH];
+      SetBuffer(lp1, nextLineRgb565, JAVELIN_CANVAS_WIDTH);
 
-      for (int x = 0; x < JAVELIN_DISPLAY_WIDTH; ++x) {
+      for (int x = 0; x < JAVELIN_CANVAS_WIDTH; ++x) {
         // This is brute force - could use area sum to reduce this to 5 terms:
         //   count = BRsum + TLsum - TRsum - BLsum - centerValue
         const RgbaThresholds &alive = l[x + 1];
@@ -949,8 +700,8 @@ struct St7789::St7789Data::RunConwayStepThreadData
 
       rowOutput = (rowOutput == outputBuffer0) ? outputBuffer1 : outputBuffer0;
       if (y != startY) {
-        memcpy(&buffer[(y - 1) * JAVELIN_DISPLAY_WIDTH], rowOutput,
-               2 * JAVELIN_DISPLAY_WIDTH);
+        memcpy(&buffer[(y - 1) * JAVELIN_CANVAS_WIDTH], rowOutput,
+               2 * JAVELIN_CANVAS_WIDTH);
       }
 
       RgbaThresholds *temp = lm1;
@@ -960,8 +711,8 @@ struct St7789::St7789Data::RunConwayStepThreadData
     }
     rowOutput = (rowOutput == outputBuffer0) ? outputBuffer1 : outputBuffer0;
 
-    memcpy(&buffer[(endY - 1) * JAVELIN_DISPLAY_WIDTH], rowOutput,
-           2 * JAVELIN_DISPLAY_WIDTH);
+    memcpy(&buffer[(endY - 1) * JAVELIN_CANVAS_WIDTH], rowOutput,
+           2 * JAVELIN_CANVAS_WIDTH);
   }
 };
 
@@ -970,23 +721,27 @@ void St7789::St7789Data::RunConwayStep() {
     return;
   }
 
-  dirty = true;
+  RunConwayStepThreadData *threadData = new RunConwayStepThreadData;
+  if (threadData == nullptr) {
+    return;
+  }
 
-  RunConwayStepThreadData *threadData = new RunConwayStepThreadData[2];
+  canvas.dirty = true;
 
-  threadData[0].buffer = buffer16;
-  threadData[0].startYm1 = JAVELIN_DISPLAY_HEIGHT - 1;
+  threadData[0].buffer = canvas.buffer16;
+  threadData[0].startYm1 = JAVELIN_CANVAS_HEIGHT - 1;
   threadData[0].startY = 0;
-  threadData[0].endY = JAVELIN_DISPLAY_HEIGHT / 2;
+  threadData[0].endY = JAVELIN_CANVAS_HEIGHT / 2;
   memcpy(threadData[0].lastLineBuffer,
-         buffer16 + (JAVELIN_DISPLAY_HEIGHT / 2) * JAVELIN_DISPLAY_WIDTH,
-         2 * JAVELIN_DISPLAY_WIDTH);
+         canvas.buffer16 + (JAVELIN_CANVAS_HEIGHT / 2) * JAVELIN_CANVAS_WIDTH,
+         2 * JAVELIN_CANVAS_WIDTH);
 
-  threadData[1].buffer = buffer16;
-  threadData[1].startYm1 = JAVELIN_DISPLAY_HEIGHT / 2 - 1;
-  threadData[1].startY = JAVELIN_DISPLAY_HEIGHT / 2;
-  threadData[1].endY = JAVELIN_DISPLAY_HEIGHT;
-  memcpy(threadData[1].lastLineBuffer, buffer16, 2 * JAVELIN_DISPLAY_WIDTH);
+  threadData[1].buffer = canvas.buffer16;
+  threadData[1].startYm1 = JAVELIN_CANVAS_HEIGHT / 2 - 1;
+  threadData[1].startY = JAVELIN_CANVAS_HEIGHT / 2;
+  threadData[1].endY = JAVELIN_CANVAS_HEIGHT;
+  memcpy(threadData[1].lastLineBuffer, canvas.buffer16,
+         2 * JAVELIN_CANVAS_WIDTH);
 
   // Let the previous blit complete before updating the buffer.
   dma4->WaitUntilComplete();
@@ -1004,14 +759,14 @@ void St7789::St7789Data::Update() {
 
   control.Update();
 
-  if (!dirty || dma4->IsBusy()) {
+  if (!canvas.dirty || dma4->IsBusy()) {
     return;
   }
 
   ButtonScriptManager::GetInstance().ExecuteScript(
       ButtonScriptId::DISPLAY_OVERLAY);
 
-  dirty = false;
+  canvas.dirty = false;
 
   SendScreenData();
 }
@@ -1022,7 +777,7 @@ void St7789::St7789Data::SendScreenData() const {
   gpio_put(JAVELIN_DISPLAY_DC_PIN, 1);
   spi_set_format(JAVELIN_DISPLAY_SPI, 16, SPI_CPOL_1, SPI_CPHA_1,
                  SPI_MSB_FIRST);
-  dma4->sourceTrigger = buffer32;
+  dma4->sourceTrigger = canvas.buffer32;
 }
 
 //---------------------------------------------------------------------------
@@ -1054,8 +809,11 @@ void St7789::St7789Availability::UpdateBuffer(TxBuffer &buffer) {
   if (!dirty) {
     return;
   }
+  if (!buffer.Add(SplitHandlerId::DISPLAY_AVAILABLE, &available,
+                  sizeof(bool))) {
+    return;
+  }
   dirty = false;
-  buffer.Add(SplitHandlerId::DISPLAY_AVAILABLE, &available, sizeof(bool));
 }
 
 void St7789::St7789Availability::OnDataReceived(const void *data,
@@ -1067,8 +825,10 @@ void St7789::St7789Control::UpdateBuffer(TxBuffer &buffer) {
   if (dirtyFlag == 0) {
     return;
   }
+  if (!buffer.Add(SplitHandlerId::DISPLAY_CONTROL, &data, sizeof(data))) {
+    return;
+  }
   dirtyFlag = 0;
-  buffer.Add(SplitHandlerId::DISPLAY_CONTROL, &data, sizeof(data));
 }
 
 void St7789::St7789Control::OnDataReceived(const void *data, size_t length) {
@@ -1100,7 +860,7 @@ void St7789::St7789Data::UpdateBuffer(TxBuffer &buffer) {
   if (!available) {
     return;
   }
-  if (!dirty && txRxOffset == 0) {
+  if (!canvas.dirty && txRxOffset == 0) {
     return;
   }
   if (dma4->IsBusy()) {
@@ -1113,19 +873,19 @@ void St7789::St7789Data::UpdateBuffer(TxBuffer &buffer) {
     return;
   }
 
-  if (dirty && txRxOffset == 0) {
-    dirty = false;
+  if (canvas.dirty && txRxOffset == 0) {
+    canvas.dirty = false;
   }
 
   txData->offset = txRxOffset;
   txRxOffset += sizeof(St7789TxRxData::data);
-  if (txRxOffset > sizeof(buffer32)) {
-    txData->size = sizeof(buffer32) - txData->offset;
+  if (txRxOffset > sizeof(canvas.buffer32)) {
+    txData->size = sizeof(canvas.buffer32) - txData->offset;
     txRxOffset = 0;
   } else {
     txData->size = sizeof(St7789TxRxData::data);
   }
-  dma5->Copy32(txData->data, buffer8 + txData->offset, txData->size / 4);
+  dma5->Copy32(txData->data, canvas.buffer8 + txData->offset, txData->size / 4);
 
   buffer.Add(SplitHandlerId::DISPLAY_DATA, 8 + txData->size);
   dma5->WaitUntilComplete();
@@ -1135,15 +895,15 @@ void St7789::St7789Data::OnDataReceived(const void *data, size_t length) {
   St7789TxRxData *rxData = (St7789TxRxData *)data;
 
   // Just in case corrupt data comes along
-  if (rxData->offset > sizeof(buffer32) ||
-      rxData->offset + rxData->size > sizeof(buffer32)) {
+  if (rxData->offset > sizeof(canvas.buffer32) ||
+      rxData->offset + rxData->size > sizeof(canvas.buffer32)) {
     return;
   }
 
-  dma5->Copy32(buffer8 + rxData->offset, rxData->data, rxData->size / 4);
+  dma5->Copy32(canvas.buffer8 + rxData->offset, rxData->data, rxData->size / 4);
 
-  if (rxData->offset + rxData->size >= sizeof(buffer32)) {
-    dirty = true;
+  if (rxData->offset + rxData->size >= sizeof(canvas.buffer32)) {
+    canvas.dirty = true;
   }
 
   dma5->WaitUntilComplete();
@@ -1181,8 +941,7 @@ void Display::SetContrast(int displayId, int contrast) {
 #else
   displayId = 0;
 #endif
-  St7789::instances[displayId].control.SetContrast(contrast > 255 ? 255
-                                                                  : contrast);
+  St7789::instances[displayId].control.SetContrast(Clamp(contrast, 0, 255));
 }
 
 void Display::DrawPixel(int displayId, int x, int y) {
@@ -1194,7 +953,6 @@ void Display::DrawPixel(int displayId, int x, int y) {
   displayId = 0;
 #endif
 
-  St7789::instances[displayId].dirty = true;
   St7789::instances[displayId].SetPixel(x, y);
 }
 
@@ -1297,13 +1055,7 @@ void Display::SetDrawColor(int displayId, int color) {
 #else
   displayId = 0;
 #endif
-  const Color rgb = {
-      .r = (uint8_t)(color >> 16),
-      .g = (uint8_t)(color >> 8),
-      .b = (uint8_t)color,
-  };
-  St7789::instances[displayId].drawColor = rgb;
-  St7789::instances[displayId].drawColor565 = rgb.To565();
+  St7789::instances[displayId].SetDrawColor(color);
 }
 
 void Display::SetDrawColorRgb(int displayId, int r, int g, int b) {
@@ -1314,9 +1066,7 @@ void Display::SetDrawColorRgb(int displayId, int r, int g, int b) {
 #else
   displayId = 0;
 #endif
-  const Color rgb = {.r = (uint8_t)r, .g = (uint8_t)g, .b = (uint8_t)b};
-  St7789::instances[displayId].drawColor = rgb;
-  St7789::instances[displayId].drawColor565 = rgb.To565();
+  St7789::instances[displayId].SetDrawColor(r, g, b);
 }
 
 void Display::DrawEffect(int displayId, int effectId, int parameter) {

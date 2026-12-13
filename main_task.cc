@@ -25,10 +25,12 @@ JavelinStaticAllocate<MasterTask> MasterTask::container;
 #if JAVELIN_SPLIT
 void MasterTask::UpdateBuffer(TxBuffer &buffer) {
   if (timestampState == TimestampState::REQUEST_TIMESTAMP) {
-    timestampState = TimestampState::WAITING_FOR_RESPONSE;
-
     const uint32_t now = Clock::GetMilliseconds();
-    buffer.Add(SplitHandlerId::KEY_STATE, &now, sizeof(uint32_t));
+    if (!buffer.Add(SplitHandlerId::KEY_STATE, &now, sizeof(uint32_t))) {
+      return;
+    }
+
+    timestampState = TimestampState::WAITING_FOR_RESPONSE;
   }
 }
 
@@ -50,6 +52,11 @@ void MasterTask::OnDataReceived(const void *data, size_t length) {
   slaveTimestamp = transmitData->GetTimestamp();
 
   if (transmitData->HasButtonState()) {
+    if (slaveStates.IsFull()) {
+      // If the slave is full, remove the oldest entry.
+      slaveStates.RemoveFront();
+    }
+
     TimedButtonState &timedButtonState = slaveStates.Add();
     timedButtonState.timestamp = slaveTimestamp;
     timedButtonState.state = transmitData->GetButtonState(length);
@@ -298,19 +305,25 @@ void SlaveTask::UpdateBuffer(TxBuffer &buffer) {
     needsTransmit = false;
 
     do {
-      const TimedButtonState &entry = buffers.RemoveFront();
+      const TimedButtonState &entry = buffers.Front();
 
       SplitKeyState transmitData;
       const size_t dataSize = transmitData.Set(
           entry.timestamp + masterTimestampOffset, entry.state);
-      buffer.Add(SplitHandlerId::KEY_STATE, &transmitData, dataSize);
+      if (!buffer.Add(SplitHandlerId::KEY_STATE, &transmitData, dataSize)) {
+        return;
+      }
+
+      buffers.RemoveFront();
     } while ((buffers.IsNotEmpty()));
   } else if (needsTransmit) {
-    needsTransmit = false;
     SplitKeyState transmitData;
     const size_t dataSize =
         transmitData.Set(Clock::GetMilliseconds() + masterTimestampOffset);
-    buffer.Add(SplitHandlerId::KEY_STATE, &transmitData, dataSize);
+    if (!buffer.Add(SplitHandlerId::KEY_STATE, &transmitData, dataSize)) {
+      return;
+    }
+    needsTransmit = false;
   }
 }
 

@@ -102,14 +102,18 @@ void Ws2812::Ws2812Data::UpdateBuffer(TxBuffer &buffer) {
     return;
   }
 
-  slaveDirty = false;
   if (Split::IsLeft()) {
-    buffer.Add(SplitHandlerId::RGB, pixelValues + JAVELIN_RGB_LEFT_COUNT,
-               sizeof(uint32_t) * JAVELIN_RGB_RIGHT_COUNT);
+    if (!buffer.Add(SplitHandlerId::RGB, pixelValues + JAVELIN_RGB_LEFT_COUNT,
+                    sizeof(uint32_t) * JAVELIN_RGB_RIGHT_COUNT)) {
+      return;
+    }
   } else {
-    buffer.Add(SplitHandlerId::RGB, pixelValues,
-               sizeof(uint32_t) * JAVELIN_RGB_LEFT_COUNT);
+    if (!buffer.Add(SplitHandlerId::RGB, pixelValues,
+                    sizeof(uint32_t) * JAVELIN_RGB_LEFT_COUNT)) {
+      return;
+    }
   }
+  slaveDirty = false;
 }
 
 void Ws2812::Ws2812Data::OnDataReceived(const void *data, size_t length) {

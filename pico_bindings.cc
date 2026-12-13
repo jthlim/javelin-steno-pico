@@ -6,6 +6,7 @@
 #include "javelin/build_date.h"
 #include "javelin/button_script_manager.h"
 #include "javelin/clock.h"
+#include "javelin/common/parameter.h"
 #include "javelin/config_block.h"
 #include "javelin/console.h"
 #include "javelin/console_input_buffer.h"
@@ -53,7 +54,6 @@
 #include "ssd1306.h"
 #include "st7789.h"
 
-#include <array>
 #include <hardware/clocks.h>
 #include <hardware/flash.h>
 #include <hardware/spi.h>
@@ -262,16 +262,6 @@ void Time_Binding(void *context, const char *commandLine) {
   Console::Printf("Time: %u cycles, %u µs\n\n", delta, delta / systemClockMhz);
 }
 
-struct ParameterData {
-  const char *name;
-  const void *value;
-};
-
-struct DynamicParameterData {
-  const char *name;
-  void (*const valueProvider)();
-};
-
 static const ParameterData PARAMETER_DATA[] = {
 #if JAVELIN_ANALOG_INPUT
     {"analog_input_count", (void *)ANALOG_INPUT_COUNT},
@@ -311,45 +301,28 @@ static const ParameterData PARAMETER_DATA[] = {
 };
 
 #if defined(JAVELIN_SCRIPT_CONFIGURATION)
-static void GetScriptConfiguration() {
-  Console::Printf("%s\n\n", JAVELIN_SCRIPT_CONFIGURATION);
+static void PrintScriptConfiguration_Binding() {
+  Console::Printf(JAVELIN_SCRIPT_CONFIGURATION "\n");
 }
 #endif
 
 // clang-format off
 #define STR2(x) #x
 #define STR(x) STR2(x)
-static void GetScriptHeader() {
+static void PrintScriptHeader_Binding() {
   Console::Printf(
 #if JAVELIN_RGB
-  #define HAS_SCRIPT_HEADER 1
-      "const JAVELIN_HAS_RGB = 1;\n"
+      "const JAVELIN_HAS_RGB = 1;"
 #endif
 #if JAVELIN_DISPLAY_DRIVER
-  #define HAS_SCRIPT_HEADER 1
-      "const JAVELIN_HAS_DISPLAY = 1;\n"
-      "const JAVELIN_DISPLAY_WIDTH = " STR(JAVELIN_DISPLAY_WIDTH) ";\n" //
-      "const JAVELIN_DISPLAY_HEIGHT = " STR(JAVELIN_DISPLAY_HEIGHT) ";\n" //
+      "const JAVELIN_HAS_DISPLAY = 1;"
+      "const JAVELIN_DISPLAY_WIDTH = " STR(JAVELIN_CANVAS_WIDTH) ";" //
+      "const JAVELIN_DISPLAY_HEIGHT = " STR(JAVELIN_CANVAS_HEIGHT) ";" //
 #endif
-#if HAS_SCRIPT_HEADER
       "\n"
-#else
-      "\n\n"
-#endif
   );
 }
 // clang-format on
-
-#if JAVELIN_USE_EMBEDDED_STENO
-static void GetSpacePosition() {
-  Console::Printf(
-      "%s\n\n", StenoEngine::GetInstance().IsSpaceAfter() ? "after" : "before");
-}
-
-static void GetStrokeCount() {
-  Console::Printf("%zu\n\n", StenoEngine::GetInstance().GetStrokeCount());
-}
-#endif
 
 struct StenoModeData {
   StenoProcessorElement *processor;
@@ -364,24 +337,24 @@ const StenoModeData STENO_MODE_DATA[] = {
     {&ploverHid, "plover_hid"}, //
 };
 
-static void GetStenoMode() {
+static void PrintStenoMode_Binding() {
   const StenoProcessorElement *processor = passthroughContainer->GetNext();
 
 #if JAVELIN_USE_EMBEDDED_STENO
   if (processor == engineElement) {
-    Console::Printf("embedded\n\n");
+    Console::Printf("embedded\n");
     return;
   }
 #endif
 
   for (const StenoModeData &data : STENO_MODE_DATA) {
     if (processor == data.processor) {
-      Console::Printf("%s\n\n", data.name);
+      Console::Printf("%s\n", data.name);
       return;
     }
   }
 
-  Console::Printf("ERR Internal consistency error\n\n");
+  Console::Printf("ERR Internal consistency error\n");
 }
 
 bool SetStenoMode(const char *name) {
@@ -417,112 +390,56 @@ void SetStenoMode(void *context, const char *commandLine) {
 }
 
 #if JAVELIN_USE_EMBEDDED_STENO
-static void GetStenoSystem() {
-  Console::Printf("%s\n\n", SYSTEM_ADDRESS->layout);
+static void PrintStenoSystem_Binding() {
+  Console::Printf("%s\n", SYSTEM_ADDRESS->layout);
 }
 #endif
 
-static void GetStenoTrigger() {
+static void PrintStenoTrigger_Binding() {
   const StenoProcessorElement *trigger = triggerContainer->GetNext();
   if (trigger == &allUpContainer.value) {
-    Console::Printf("all_up\n\n");
+    Console::Printf("all_up\n");
   } else if (trigger == &firstUpContainer.value) {
-    Console::Printf("first_up\n\n");
+    Console::Printf("first_up\n");
   } else {
-    Console::Printf("ERR Internal consistency error\n\n");
+    Console::Printf("ERR Internal consistency error\n");
   }
-}
-
-static void GetFirmwareBuildDate() {
-  Console::Printf("%s\n\n", GetBuildDate());
 }
 
 static constexpr DynamicParameterData DYNAMIC_PARAMETER_DATA[] = {
-    {"available_asset_storage", &AssetManager::PrintFreeSize},
+    {"available_asset_storage", &AssetManager::PrintFreeSize_Binding},
 #if JAVELIN_USE_EMBEDDED_STENO
-    {"available_host_layouts", &HostLayouts::ListHostLayouts},
+    {"available_host_layouts", &HostLayouts::PrintAvailableHostLayouts_Binding},
 #endif
-    {"date_time", &RTC::GetDateTime_Binding},
-    {"date_time_valid", &RTC::GetDateTimeValid_Binding},
-    {"firmware_build_date", &GetFirmwareBuildDate},
+    {"date_time", &RTC::PrintDateTime_Binding},
+    {"date_time_valid", &RTC::PrintDateTimeValid_Binding},
+    {"firmware_build_date", &PrintFirmwareBuildDate_Binding},
 #if JAVELIN_USE_EMBEDDED_STENO
-    {"host_layout", &HostLayouts::GetHostLayout},
+    {"host_layout", &HostLayouts::PrintHostLayout_Binding},
 #endif
     {"keyboard_protocol", &MainReportBuilder::GetKeyboardProtocol_Binding},
 #if defined(JAVELIN_SCRIPT_CONFIGURATION)
-    {"script_configuration", GetScriptConfiguration},
+    {"script_configuration", &PrintScriptConfiguration_Binding},
 #endif
-    {"script_event_history", &ButtonScriptManager::PrintEventHistory},
-    {"script_header", GetScriptHeader},
+    {"script_event_history", &ButtonScriptManager::PrintEventHistory_Binding},
+    {"script_header", &PrintScriptHeader_Binding},
 #if JAVELIN_USE_SCRIPT_STORAGE
-    {"script_storage", &ScriptStorageData::HandleGetScriptStorageParameter},
+    {"script_storage", &ScriptStorageData::PrintScriptStorage_Binding},
 #endif
 #if JAVELIN_USE_EMBEDDED_STENO
-    {"space_position", GetSpacePosition},
+    {"space_position", &StenoEngine::PrintSpacePosition_Binding},
 #endif
-    {"steno_mode", GetStenoMode},
+    {"steno_mode", &PrintStenoMode_Binding},
 #if JAVELIN_USE_EMBEDDED_STENO
-    {"steno_system", GetStenoSystem},
+    {"steno_system", &PrintStenoSystem_Binding},
 #endif
-    {"steno_trigger", GetStenoTrigger},
+    {"steno_trigger", &PrintStenoTrigger_Binding},
 #if JAVELIN_USE_EMBEDDED_STENO
-    {"stroke_count", GetStrokeCount},
+    {"stroke_count", &StenoEngine::PrintStrokeCount_Binding},
 #endif
 };
 
-void GetParameterBinding(void *context, const char *commandLine) {
-  const char *parameterName = strchr(commandLine, ' ');
-  if (!parameterName) {
-    Console::Printf("ERR No parameter specified\n\n");
-    return;
-  }
-  ++parameterName;
-
-  for (const ParameterData &data : PARAMETER_DATA) {
-    if (Str::Eq(parameterName, data.name)) {
-      Console::Printf(uintptr_t(data.value) <= 9 ? "%d\n\n" : "0x%p\n\n",
-                      data.value);
-      return;
-    }
-  }
-
-  for (const DynamicParameterData &data : DYNAMIC_PARAMETER_DATA) {
-    if (Str::Eq(parameterName, data.name)) {
-      data.valueProvider();
-      return;
-    }
-  }
-
-  Console::Printf("ERR Unknown parameter %s\n\n", parameterName);
-}
-
-void ListParametersBinding(void *context, const char *commandLine) {
-  const ParameterData *staticParameter = std::begin(PARAMETER_DATA);
-  const ParameterData *staticEnd = std::end(PARAMETER_DATA);
-
-  const DynamicParameterData *dynamicParameter =
-      std::begin(DYNAMIC_PARAMETER_DATA);
-  const DynamicParameterData *dynamicParameterEnd =
-      std::end(DYNAMIC_PARAMETER_DATA);
-
-  Console::Printf("Available parameters:\n");
-  while (staticParameter != staticEnd ||
-         dynamicParameter != dynamicParameterEnd) {
-    if (staticParameter == staticEnd) {
-      Console::Printf("• %s\n", dynamicParameter->name);
-      ++dynamicParameter;
-    } else if (dynamicParameter == dynamicParameterEnd ||
-               strcmp(staticParameter->name, dynamicParameter->name) < 0) {
-      Console::Printf("• %s\n", staticParameter->name);
-      ++staticParameter;
-    } else {
-      Console::Printf("• %s\n", dynamicParameter->name);
-      ++dynamicParameter;
-    }
-  }
-
-  Console::Printf("\n");
-}
+#include "javelin/common/parameter.inc"
 
 #if ENABLE_DEBUG_COMMAND
 
@@ -562,10 +479,10 @@ void InitCommonCommands() {
                           nullptr);
   console.RegisterCommand("get_parameter",
                           "Gets the value of the specified parameter",
-                          GetParameterBinding, nullptr);
+                          GetParameter_Binding, nullptr);
   console.RegisterCommand("list_parameters",
                           "Lists all available parameter names",
-                          ListParametersBinding, nullptr);
+                          ListParameters_Binding, nullptr);
 
   RTC::AddConsoleCommands(console);
   Flash::AddConsoleCommands(console);

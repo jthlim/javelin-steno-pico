@@ -96,11 +96,7 @@ target_sources(${NAME} PUBLIC
   plover_hid_report_buffer.cc
   split_hid_report_buffer.cc
   ssd1306.cc
-  ssd1306_paper_tape.cc
-  ssd1306_steno_layout.cc
   st7789.cc
-  st7789_paper_tape.cc
-  st7789_steno_layout.cc
   usb_descriptors.cc
 
   javelin/asset_manager.cc
@@ -109,6 +105,8 @@ target_sources(${NAME} PUBLIC
   javelin/build_date.cc
   javelin/button_script.cc
   javelin/button_script_manager.cc
+  javelin/common/canvas/monochrome.cc
+  javelin/common/canvas/rgb565.cc
   javelin/console.cc
   javelin/console_input_buffer.cc
   javelin/container/list.cc

@@ -34,10 +34,13 @@ void SplitHidReportBuffer::SplitHidReportBufferSize::UpdateBuffer(
   if (!dirty && newBufferSize.value == bufferSize.value) {
     return;
   }
+
+  if (!buffer.Add(SplitHandlerId::HID_BUFFER_SIZE, &newBufferSize,
+                  sizeof(newBufferSize))) {
+    return;
+  }
   dirty = false;
   bufferSize = newBufferSize;
-
-  buffer.Add(SplitHandlerId::HID_BUFFER_SIZE, &bufferSize, sizeof(bufferSize));
 }
 
 void SplitHidReportBuffer::SplitHidReportBufferSize::OnDataReceived(

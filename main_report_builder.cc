@@ -45,6 +45,8 @@ static const uint16_t KEY_CODE_TO_CONSUMER_CODE[] = {
 //---------------------------------------------------------------------------
 
 void MainReportBuilder::Reset() {
+  maxPressIndex = 0;
+  modifiers = 0;
   reportBuffer.Reset();
   consumerPageBuffer.Reset();
   Mem::Clear(buffers);
@@ -80,7 +82,6 @@ void MainReportBuilder::Press(uint8_t key) {
       buffers[1].presence = 0xff;
     }
   } else {
-
     int byte = (key >> 3);
     if (key < 0xe0) {
       ++byte;
@@ -182,14 +183,20 @@ bool MainReportBuilder::ConsumerPageBuffer::RemoveScanCode(uint32_t code) {
 
 void MainReportBuilder::PressConsumerPageCode(uint32_t code) {
   if (consumerPageBuffer.AddScanCode(code)) {
-    Flush();
+    if (HasData()) {
+      // Flush first to ensure any modifiers are sent.
+      Flush();
+    }
     SendConsumerPageReport();
   }
 }
 
 void MainReportBuilder::ReleaseConsumerPageCode(uint32_t code) {
   if (consumerPageBuffer.RemoveScanCode(code)) {
-    Flush();
+    if (HasData()) {
+      // Flush first to ensure any modifiers are sent.
+      Flush();
+    }
     SendConsumerPageReport();
   }
 }
@@ -290,7 +297,7 @@ void MainReportBuilder::Flush() {
   Mem::Copy(buffers[0].presenceFlags32, buffers[1].presenceFlags32,
             sizeof(buffers[0].presenceFlags32));
   buffers[0].presence = buffers[1].presence;
-  Mem::Clear(buffers[1]);
+  buffers[1].Reset();
   maxPressIndex = 0;
 }
 
@@ -314,12 +321,12 @@ void MainReportBuilder::FlushMouse() {
 //---------------------------------------------------------------------------
 
 void MainReportBuilder::PressMouseButton(size_t buttonIndex) {
-  const size_t buttonMask = 1 << buttonIndex;
-  const size_t previousButtonMask = buttonMask - 1;
-  if (mouseBuffers[0].buttonPresence & (buttonMask | previousButtonMask)) {
+  const uint32_t buttonMask = 1u << buttonIndex;
+  if (mouseBuffers[1].buttonPresence & buttonMask) {
     FlushMouse();
   }
-  if (mouseBuffers[0].buttonPresence & previousButtonMask) {
+  if ((mouseBuffers[0].buttonPresence & ~mouseBuffers[0].buttonData) &
+      buttonMask) {
     mouseBuffers[1].buttonPresence |= buttonMask;
     mouseBuffers[1].buttonData |= buttonMask;
   } else {
@@ -329,7 +336,10 @@ void MainReportBuilder::PressMouseButton(size_t buttonIndex) {
 }
 
 void MainReportBuilder::ReleaseMouseButton(size_t buttonIndex) {
-  const size_t buttonMask = 1 << buttonIndex;
+  const uint32_t buttonMask = 1u << buttonIndex;
+  if (mouseBuffers[1].buttonPresence & buttonMask) {
+    FlushMouse();
+  }
   if (mouseBuffers[0].buttonPresence & mouseBuffers[0].buttonData &
       buttonMask) {
     mouseBuffers[1].buttonPresence |= buttonMask;
@@ -346,9 +356,24 @@ void MainReportBuilder::MoveMouse(int dx, int dy) {
     return;
   }
 
-  if (mouseBuffers[1].HasMovement()) {
-    FlushMouse();
+  if (!mouseBuffers[0].HasNonMovement() && !mouseBuffers[1].HasData()) {
+    mouseBuffers[0].dx += dx;
+    mouseBuffers[0].dy += dy;
+    return;
   }
+
+  if (!mouseBuffers[1].HasMovement()) {
+    mouseBuffers[1].SetMove(dx, dy);
+    return;
+  }
+
+  if (!mouseBuffers[1].HasNonMovement()) {
+    mouseBuffers[1].dx += dx;
+    mouseBuffers[1].dy += dy;
+    return;
+  }
+
+  FlushMouse();
 
   mouseBuffers[1].SetMove(dx, dy);
 }
@@ -425,15 +450,19 @@ void MainReportBuilder::AddConsoleCommands(Console &console) {
 }
 
 void MainReportBuilder::GetKeyboardProtocol_Binding() {
-  Console::Printf("%d %s\n\n", instance.repeatReportCount,
+  Console::Printf("%d %s\n", instance.repeatReportCount,
                   instance.compatibilityMode ? "compatibility" : "default");
 }
 
 //---------------------------------------------------------------------------
 
 void MainReportBuilder::PrintInfo() const {
-  Console::Printf("Keyboard protocol: %s\n",
-                  compatibilityMode ? "compatibility" : "default");
+  if (compatibilityMode) {
+    Console::Printf("Keyboard protocol: %d ms compatibility\n",
+                    instance.repeatReportCount);
+  } else {
+    Console::Printf("Keyboard protocol: default\n");
+  }
 }
 
 //---------------------------------------------------------------------------

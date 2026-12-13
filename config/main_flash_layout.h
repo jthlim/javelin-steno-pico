@@ -20,7 +20,10 @@ struct StenoDictionaryCollection;
 
 const StenoConfigBlock *const STENO_CONFIG_BLOCK_ADDRESS =
     (const StenoConfigBlock *)0x1004a000;
-const uint8_t *const SCRIPT_BYTE_CODE = (const uint8_t *)0x1004a100;
+
+const uint8_t *const SCRIPT_BYTE_CODE = (const uint8_t *)0x1004a080;
+const size_t MAXIMUM_BUTTON_SCRIPT_SIZE = 0x7f80;
+
 const StenoSystem *const SYSTEM_ADDRESS = (const StenoSystem *)0x10052000;
 const uint8_t *const STENO_WORD_LIST_ADDRESS = (const uint8_t *)0x10054000;
 static const struct HostLayouts *const HOST_LAYOUTS_ADDRESS =
@@ -37,7 +40,6 @@ const uint8_t *const STENO_USER_DICTIONARY_ADDRESS =
 const size_t STENO_USER_DICTIONARY_SIZE = 0x40000;
 
 const size_t MAXIMUM_MAP_DICTIONARY_SIZE = 0xbc0000;
-const size_t MAXIMUM_BUTTON_SCRIPT_SIZE = 0x7f00;
 
 // Only used if JAVELIN_USE_EMBEDDED_STENO is 0.
 const intptr_t ASSET_STORAGE_START_ADDRESS = 0x10400000;

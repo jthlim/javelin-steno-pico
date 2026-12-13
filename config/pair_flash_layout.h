@@ -17,8 +17,8 @@ struct StenoConfigBlock;
 
 const StenoConfigBlock *const STENO_CONFIG_BLOCK_ADDRESS =
     (const StenoConfigBlock *)0x1004a000;
-const uint8_t *const SCRIPT_BYTE_CODE = (const uint8_t *)0x1004a100;
-const size_t MAXIMUM_BUTTON_SCRIPT_SIZE = 0x7f00;
+const uint8_t *const SCRIPT_BYTE_CODE = (const uint8_t *)0x1004a080;
+const size_t MAXIMUM_BUTTON_SCRIPT_SIZE = 0x7f80;
 
 static const struct ScriptStorageData *const SCRIPT_STORAGE_ADDRESS =
     (struct ScriptStorageData *)0x10060000;

@@ -100,8 +100,12 @@ private:
     }
 
     bool HasMovement() const { return (movementMask & 1) != 0; }
+    bool HasNonMovement() const {
+      return ((movementMask & 6) | buttonPresence) != 0;
+    }
     bool HasVWheel() const { return (movementMask & 2) != 0; }
     bool HasHWheel() const { return (movementMask & 4) != 0; }
+    bool HasMovementOrVWheel() const { return (movementMask & 3) != 0; }
 
     bool HasData() const { return (movementMask | buttonPresence) != 0; }
   };
