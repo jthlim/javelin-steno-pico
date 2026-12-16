@@ -105,8 +105,11 @@ target_sources(${NAME} PUBLIC
   javelin/build_date.cc
   javelin/button_script.cc
   javelin/button_script_manager.cc
+  javelin/common/boot_hid.cc
   javelin/common/canvas/monochrome.cc
+  javelin/common/canvas/rgb111.cc
   javelin/common/canvas/rgb565.cc
+  javelin/common/keyboard_protocol.cc
   javelin/console.cc
   javelin/console_input_buffer.cc
   javelin/container/list.cc

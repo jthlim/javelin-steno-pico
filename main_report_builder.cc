@@ -5,8 +5,6 @@
 #include "javelin/hal/mouse.h"
 #include "javelin/key.h"
 #include "javelin/mem.h"
-#include "javelin/str.h"
-#include "javelin/unicode.h"
 #include "javelin/wpm_tracker.h"
 #include "usb_descriptors.h"
 
@@ -108,7 +106,7 @@ void MainReportBuilder::Press(uint8_t key) {
     }
   }
 
-  if (compatibilityMode) {
+  if (resolvedProtocol.IsCompatibility()) {
     Flush();
   }
 }
@@ -154,7 +152,7 @@ void MainReportBuilder::Release(uint8_t key) {
     }
   }
 
-  if (compatibilityMode) {
+  if (resolvedProtocol.IsCompatibility()) {
     Flush();
   }
 }
@@ -280,7 +278,8 @@ void MainReportBuilder::SendMousePageReport() {
 
 void MainReportBuilder::SendReport(uint8_t reportId, const uint8_t *data,
                                    size_t size) {
-  for (size_t i = 0; i <= repeatReportCount; ++i) {
+  const size_t repeatCount = resolvedProtocol.GetDelay();
+  for (size_t i = 0; i <= repeatCount; ++i) {
     reportBuffer.SendReport(reportId, data, size);
   }
 }
@@ -406,40 +405,18 @@ void MainReportBuilder::HWheelMouse(int delta) {
 
 //---------------------------------------------------------------------------
 
+void MainReportBuilder::ResolveKeyboardProtocol() {
+  resolvedProtocol = selectedProtocol.Resolve(connectionProtocol);
+}
+
 void MainReportBuilder::SetKeyboardProtocol_Binding(void *context,
                                                     const char *commandLine) {
-  const char *keyboardProtocol = strchr(commandLine, ' ');
-  if (!keyboardProtocol) {
-    Console::Printf("ERR No keyboard protocol specified\n\n");
-    return;
-  }
-
-  ++keyboardProtocol;
-  int delay = 0;
-  if (Unicode::IsAsciiDigit(*keyboardProtocol)) {
-    const char *p = Str::ParseInteger(&delay, keyboardProtocol);
-    if (p) {
-      if (*p) {
-        ++p;
-      }
-      keyboardProtocol = p;
-    }
-  }
-
   MainReportBuilder *instance = (MainReportBuilder *)context;
-  if (Str::Eq(keyboardProtocol, "default")) {
-    instance->compatibilityMode = false;
-    instance->repeatReportCount = 0;
-  } else if (Str::Eq(keyboardProtocol, "compatibility")) {
-    instance->compatibilityMode = true;
-    instance->repeatReportCount = delay;
-  } else {
-    Console::Printf("ERR Unable to set keyboard protocol: \"%s\"\n\n",
-                    keyboardProtocol);
+  if (!instance->selectedProtocol.Set(commandLine)) {
     return;
   }
 
-  Console::SendOk();
+  instance->ResolveKeyboardProtocol();
 }
 
 void MainReportBuilder::AddConsoleCommands(Console &console) {
@@ -450,16 +427,17 @@ void MainReportBuilder::AddConsoleCommands(Console &console) {
 }
 
 void MainReportBuilder::GetKeyboardProtocol_Binding() {
-  Console::Printf("%d %s\n", instance.repeatReportCount,
-                  instance.compatibilityMode ? "compatibility" : "default");
+  Console::Printf("%d %s\n", instance.selectedProtocol.GetDelay(),
+                  instance.selectedProtocol.IsCompatibility() ? "compatibility"
+                                                              : "default");
 }
 
 //---------------------------------------------------------------------------
 
 void MainReportBuilder::PrintInfo() const {
-  if (compatibilityMode) {
+  if (selectedProtocol.IsCompatibility()) {
     Console::Printf("Keyboard protocol: %d ms compatibility\n",
-                    instance.repeatReportCount);
+                    selectedProtocol.GetDelay());
   } else {
     Console::Printf("Keyboard protocol: default\n");
   }
@@ -513,6 +491,14 @@ void Mouse::VWheel(int delta) {
 
 void Mouse::HWheel(int delta) {
   MainReportBuilder::instance.HWheelMouse(delta);
+}
+
+//---------------------------------------------------------------------------
+
+void Connection::UpdateKeyboardProtocol(bool isBootProtocol) {
+  MainReportBuilder::instance.SetConnectionProtocol(
+      isBootProtocol ? KeyboardProtocol::Compatibility(10)
+                     : KeyboardProtocol::Default());
 }
 
 //---------------------------------------------------------------------------

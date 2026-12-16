@@ -50,6 +50,9 @@ private:
     return (Entry *)(entryData + entrySize * index);
   }
 
+  // Returns true if the report was processed; false if unable to.
+  bool ProcessReport(uint8_t reportId, const uint8_t *data, size_t length);
+
   void PumpUntilNotFull();
 
 public:

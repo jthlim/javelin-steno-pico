@@ -60,6 +60,7 @@ extern "C" void tud_mount_cb(void) {
   MainReportBuilder::instance.Reset();
   SplitUsbStatus::instance.OnMount();
   SplitUsbStatus::instance.SetPowered(true);
+  Connection::UpdateKeyboardProtocol();
   ButtonScriptManager::ExecuteScript(ButtonScriptId::CONNECTION_UPDATE);
 }
 
@@ -67,6 +68,7 @@ extern "C" void tud_mount_cb(void) {
 extern "C" void tud_umount_cb(void) {
   SplitUsbStatus::instance.OnUnmount();
   SplitUsbStatus::instance.SetPowered(false);
+  Connection::UpdateKeyboardProtocol();
   ButtonScriptManager::ExecuteScript(ButtonScriptId::CONNECTION_UPDATE);
 }
 
@@ -76,6 +78,7 @@ extern "C" void tud_umount_cb(void) {
 extern "C" void tud_suspend_cb(bool remoteWakeupEnabled) {
   // set_sys_clock_khz(25000, true);
   SplitUsbStatus::instance.OnSuspend();
+  Connection::UpdateKeyboardProtocol();
   ButtonScriptManager::ExecuteScript(ButtonScriptId::CONNECTION_UPDATE);
 }
 
@@ -83,6 +86,7 @@ extern "C" void tud_suspend_cb(bool remoteWakeupEnabled) {
 extern "C" void tud_resume_cb(void) {
   // set_sys_clock_khz(125000, true);
   SplitUsbStatus::instance.OnResume();
+  Connection::UpdateKeyboardProtocol();
   ButtonScriptManager::ExecuteScript(ButtonScriptId::CONNECTION_UPDATE);
 }
 
@@ -92,7 +96,10 @@ extern "C" void tud_resume_cb(void) {
 
 // Invoked when received SET_PROTOCOL request
 // protocol is either HID_PROTOCOL_BOOT (0) or HID_PROTOCOL_REPORT (1)
-extern "C" void tud_hid_set_protocol_cb(uint8_t instance, uint8_t protocol) {}
+extern "C" void tud_hid_set_protocol_cb(uint8_t instance, uint8_t protocol) {
+  SplitUsbStatus::instance.SetReportProtocol(protocol != 0);
+  Connection::UpdateKeyboardProtocol();
+}
 
 // Invoked when sent REPORT successfully to host
 // Application can use this to send the next report

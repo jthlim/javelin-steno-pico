@@ -2,6 +2,7 @@
 
 #pragma once
 #include "hid_report_buffer.h"
+#include "javelin/common/keyboard_protocol.h"
 #include "javelin/container/static_list.h"
 #include "javelin/mem.h"
 #include <stddef.h>
@@ -39,13 +40,19 @@ public:
 
   void SetConfiguration(uint8_t configurationValue) {
     if (configurationValue == 0) {
-      compatibilityMode = false;
-      repeatReportCount = 0;
+      selectedProtocol = KeyboardProtocol::Default();
     } else {
-      compatibilityMode = true;
-      repeatReportCount = configurationValue - 1;
+      selectedProtocol =
+          KeyboardProtocol::Compatibility(configurationValue - 1);
     }
+    ResolveKeyboardProtocol();
   }
+
+  void SetConnectionProtocol(KeyboardProtocol newConnectionProtocol) {
+    connectionProtocol = newConnectionProtocol;
+    ResolveKeyboardProtocol();
+  }
+
   void AddConsoleCommands(Console &console);
   static void GetKeyboardProtocol_Binding();
 
@@ -119,10 +126,11 @@ private:
     void BuildConsumerPageReport(uint8_t (&reportData)[16]) const;
   };
 
-  bool compatibilityMode = false;
+  KeyboardProtocol selectedProtocol;
+  KeyboardProtocol connectionProtocol = KeyboardProtocol::Default();
+  KeyboardProtocol resolvedProtocol;
   uint8_t modifiers = 0;
   uint8_t maxPressIndex = 0;
-  uint8_t repeatReportCount = 0;
   int wpmTally = 0;
   Buffer buffers[2];
   MouseBuffer mouseBuffers[2];
@@ -130,6 +138,8 @@ private:
 
   static constexpr size_t MAXIMUM_REPORT_DATA_SIZE = 17;
   HidReportBuffer<MAXIMUM_REPORT_DATA_SIZE> reportBuffer;
+
+  void ResolveKeyboardProtocol();
 
   bool HasData() const { return buffers[0].HasData(); }
   bool HasMouseData() const { return mouseBuffers[0].HasData(); }

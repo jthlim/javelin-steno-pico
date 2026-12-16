@@ -2,7 +2,9 @@
 
 #include "hid_report_buffer.h"
 #include "javelin/clock.h"
+#include "javelin/common/boot_hid.h"
 #include "javelin/console.h"
+#include "javelin/split/split_usb_status.h"
 #include "pico_split.h"
 #include "split_hid_report_buffer.h"
 #include "usb_descriptors.h"
@@ -20,13 +22,32 @@ uint32_t HidReportBufferBase::reportsSentCount[ITF_NUM_TOTAL] = {};
 
 //---------------------------------------------------------------------------
 
+bool HidReportBufferBase::ProcessReport(uint8_t reportId, const uint8_t *data,
+                                        size_t length) {
+  uint8_t bootReport[8];
+  if (instanceNumber == ITF_NUM_KEYBOARD &&
+      !SplitUsbStatus::GetLocalUsbStatus().IsBootProtocol()) {
+    if (reportId != KEYBOARD_PAGE_REPORT_ID) {
+      // Discard it.
+      return true;
+    }
+    BootHid::ConvertKeyboardToBoot(bootReport, data);
+    reportId = 0;
+    data = bootReport;
+    length = sizeof(bootReport);
+  }
+
+  return tud_hid_n_report(instanceNumber, reportId, data, length);
+}
+
+//---------------------------------------------------------------------------
+
 void HidReportBufferBase::SendReport(uint8_t reportId, const uint8_t *data,
                                      size_t length) {
   PumpUntilNotFull();
 
   const bool triggerSend = startIndex == endIndex;
   if (triggerSend) {
-
     // Wake up host if we are in suspend mode
     if ((instanceNumber == ITF_NUM_KEYBOARD ||
          instanceNumber == ITF_NUM_CONSOLE) &&
@@ -45,7 +66,7 @@ void HidReportBufferBase::SendReport(uint8_t reportId, const uint8_t *data,
       return;
     }
 
-    if (tud_hid_n_report(instanceNumber, reportId, data, length)) {
+    if (ProcessReport(reportId, data, length)) {
       ++endIndex;
       reportsSentCount[instanceNumber]++;
     }
@@ -77,8 +98,7 @@ void HidReportBufferBase::SendNextReport() {
     const Entry *entry = GetEntry(entryIndex);
 
     reportsSentCount[instanceNumber]++;
-    if (tud_hid_n_report(instanceNumber, entry->reportId, entry->data,
-                         entry->length)) {
+    if (ProcessReport(entry->reportId, entry->data, entry->length)) {
       return;
     }
   }
