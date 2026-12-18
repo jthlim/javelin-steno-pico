@@ -227,9 +227,8 @@ void MainReportBuilder::SendKeyboardPageReport() {
   reportData[15] = 0;
 
   // Quick reject test for array data, which resides in 0x70 - 0xa7
-  if (buffers[0].presenceFlags16[7] | buffers[0].presenceFlags32[4] |
-      buffers[0].presenceFlags32[5] | buffers[0].presenceFlags32[6] |
-      buffers[0].presenceFlags32[7]) {
+  if (buffers[0].data16[7] | buffers[0].data32[4] | buffers[0].data32[5] |
+      buffers[0].data32[6] | buffers[0].data32[7]) {
 
     size_t offset = 14;
     for (size_t i = 0x70 / 8; i < 0x100 / 8; ++i) {

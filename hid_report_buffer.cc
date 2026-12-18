@@ -26,7 +26,7 @@ bool HidReportBufferBase::ProcessReport(uint8_t reportId, const uint8_t *data,
                                         size_t length) {
   uint8_t bootReport[8];
   if (instanceNumber == ITF_NUM_KEYBOARD &&
-      !SplitUsbStatus::GetLocalUsbStatus().IsBootProtocol()) {
+      SplitUsbStatus::GetLocalUsbStatus().IsBootProtocol()) {
     if (reportId != KEYBOARD_PAGE_REPORT_ID) {
       // Discard it.
       return true;

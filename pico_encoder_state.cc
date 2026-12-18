@@ -137,7 +137,7 @@ void PicoEncoderState::UpdateNoScriptCallInternal() {
     const int newLutValue =
         encoderLUT[i + localEncoderOffset][lastValue | (newValue << 2)];
     const int lastLutValue = lastLUT[i + localEncoderOffset];
-    if (newLutValue & lastLutValue) {
+    if (newLutValue & lastLutValue & 0xf) {
       const int delta = newLutValue >> 4;
       deltas[i + localEncoderOffset] += delta;
     }

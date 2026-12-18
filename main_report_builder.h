@@ -66,6 +66,7 @@ private:
   struct Buffer {
     union {
       uint8_t data[32];
+      uint16_t data16[16];
       uint32_t data32[8];
     };
 
