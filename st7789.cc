@@ -318,7 +318,7 @@ void St7789::St7789Data::Initialize() {
   sleep_ms(120);
 
   SendCommand(St7789Command::SOFTWARE_RESET);
-  sleep_ms(5);
+  sleep_ms(120);
 
   SendCommand(St7789Command::SLEEP_OFF, NULL, 0);
   sleep_ms(5);
@@ -373,8 +373,9 @@ void St7789::St7789Data::Initialize() {
   // Clear buffer on startup.
   SendScreenData();
   dma4->WaitUntilComplete();
-  // After dma is complete, still need the last 16 bits to send.
-  sleep_us(10);
+  // Wait for the SPI TX FIFO and shift register to finish shifting out.
+  while (spi_is_busy(JAVELIN_DISPLAY_SPI)) {
+  }
 
   SendCommand(St7789Command::DISPLAY_ON, NULL, 0);
 
@@ -721,7 +722,7 @@ void St7789::St7789Data::RunConwayStep() {
     return;
   }
 
-  RunConwayStepThreadData *threadData = new RunConwayStepThreadData;
+  RunConwayStepThreadData *threadData = new RunConwayStepThreadData[2];
   if (threadData == nullptr) {
     return;
   }
@@ -759,7 +760,7 @@ void St7789::St7789Data::Update() {
 
   control.Update();
 
-  if (!canvas.dirty || dma4->IsBusy()) {
+  if (!canvas.dirty || dma4->IsBusy() || spi_is_busy(JAVELIN_DISPLAY_SPI)) {
     return;
   }
 
@@ -783,7 +784,7 @@ void St7789::St7789Data::SendScreenData() const {
 //---------------------------------------------------------------------------
 
 void St7789::St7789Control::Update() {
-  if (dirtyFlag == 0 || dma4->IsBusy()) {
+  if (dirtyFlag == 0 || dma4->IsBusy() || spi_is_busy(JAVELIN_DISPLAY_SPI)) {
     return;
   }
 
@@ -791,7 +792,7 @@ void St7789::St7789Control::Update() {
     SendCommand(data.screenOn ? St7789Command::DISPLAY_ON
                               : St7789Command::DISPLAY_OFF);
 
-#if JAVELIN_DISPLAY_BACKLIGHT_PIN
+#if defined(JAVELIN_DISPLAY_BACKLIGHT_PIN)
     gpio_put(JAVELIN_DISPLAY_BACKLIGHT_PIN, data.screenOn);
 #endif
   }
@@ -861,9 +862,6 @@ void St7789::St7789Data::UpdateBuffer(TxBuffer &buffer) {
     return;
   }
   if (!canvas.dirty && txRxOffset == 0) {
-    return;
-  }
-  if (dma4->IsBusy()) {
     return;
   }
 

@@ -35,7 +35,8 @@ void SerialPort::SendData(const void *data, size_t length) {
     tud_cdc_write_flush();
   } else {
 #if JAVELIN_SPLIT
-    if (Split::IsMaster()) {
+    if (Split::IsMaster() && Split::IsPairConnected() &&
+        SplitUsbStatus::GetRemoteUsbStatus().IsConnected()) {
       SplitSerialBuffer::Add(data, length);
     }
 #endif
@@ -83,7 +84,7 @@ bool PicoSerialPort::HasActiveSerialConsole() {
 void PicoSerialPort::Flush() { tud_cdc_write_flush(); }
 
 void PicoSerialPort::HandleIncomingData() {
-  static uint8_t buffer[1024];
+  uint8_t buffer[256];
   for (uint8_t itf = 0; itf < CFG_TUD_CDC; itf++) {
     while (tud_cdc_n_available(itf)) {
       const uint32_t count = tud_cdc_n_read(itf, buffer, sizeof(buffer));
@@ -111,6 +112,10 @@ void PicoSerialPort::HandleIncomingData() {
 
 void SplitSerialBuffer::SplitSerialBufferData::WaitUntilQueueIsNotFull() {
   while (queue.IsFull()) {
+    if (!Split::IsPairConnected()) {
+      queue.Reset();
+      return;
+    }
     tud_task();
     PicoSplit::Update();
   }

@@ -1,6 +1,7 @@
 //---------------------------------------------------------------------------
 
 #pragma once
+#include <hardware/sync.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -240,11 +241,20 @@ static PicoDmaAbort *const dmaAbort = (PicoDmaAbort *)0x50000444;
 
 //---------------------------------------------------------------------------
 
+template <typename T> struct PicoDmaTrigger {
+  volatile T value;
+
+  inline void operator=(const T &newValue) {
+    __mem_fence_release();
+    value = newValue;
+  }
+};
+
 struct PicoDma {
   const volatile void *volatile source;
   const volatile void *volatile destination;
   volatile uint32_t count;
-  volatile PicoDmaControl controlTrigger;
+  PicoDmaTrigger<PicoDmaControl> controlTrigger;
 
   // Alias 1
   union {
@@ -253,25 +263,32 @@ struct PicoDma {
   };
   const volatile void *volatile sourceAlias1;
   const volatile void *volatile destinationAlias1;
-  volatile uint32_t countTrigger;
+  PicoDmaTrigger<uint32_t> countTrigger;
 
   // Alias 2
   volatile PicoDmaControl controlAlias2;
   volatile uint32_t countAlias2;
   const volatile void *volatile sourceAlias2;
-  const volatile void *volatile destinationTrigger;
+  PicoDmaTrigger<const volatile void *> destinationTrigger;
 
   // Alias 3
   volatile PicoDmaControl controlAlias3;
   const volatile void *volatile destinationAlias3;
   volatile uint32_t countAlias3;
-  const volatile void *volatile sourceTrigger;
+  PicoDmaTrigger<const volatile void *> sourceTrigger;
 
-  inline bool IsBusy() const { return control.busy; }
+  inline bool IsBusy() const {
+    if (control.busy) {
+      return true;
+    }
+    __mem_fence_acquire();
+    return false;
+  }
 
   inline void WaitUntilComplete() const {
-    while (IsBusy()) {
+    while (control.busy) {
     }
+    __mem_fence_acquire();
   }
 
   void Abort() {
@@ -282,6 +299,7 @@ struct PicoDma {
   inline void Copy16(void *dest, const void *source, size_t transferCount);
   inline void Copy32(void *dest, const void *source, size_t transferCount);
 };
+static_assert(sizeof(PicoDma) == 0x40, "Unexpected PicoDma size");
 
 static PicoDma *const dma0 = (PicoDma *)0x50000000;
 static PicoDma *const dma1 = (PicoDma *)0x50000040;

@@ -15,6 +15,7 @@ struct StenoDictionaryCollection;
 //---------------------------------------------------------------------------
 
 #define JAVELIN_USE_SCRIPT_STORAGE 1
+#define JAVELIN_USE_HOST_LAYOUT 1
 
 //---------------------------------------------------------------------------
 

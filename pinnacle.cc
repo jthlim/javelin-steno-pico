@@ -160,8 +160,7 @@ void Pinnacle::UninitializeInternal() {
 
 void Pinnacle::WriteRegister(int chipSelectPin, PinnacleRegister reg,
                              int value) {
-  gpio_put(chipSelectPin, 0);
-  if ((int)reg > 0x20) {
+  if ((int)reg >= 0x20) {
     WriteRegister(chipSelectPin, PinnacleRegister::EXTENDED_REGISTER_VALUE,
                   value);
     WriteRegister(chipSelectPin,
@@ -180,16 +179,17 @@ void Pinnacle::WriteRegister(int chipSelectPin, PinnacleRegister reg,
 
     ClearFlags(chipSelectPin);
   } else {
+    gpio_put(chipSelectPin, 0);
     const uint8_t writeData[2] = {uint8_t(0x80 | (int)reg), uint8_t(value)};
     spi_write_blocking(JAVELIN_POINTER_SPI, writeData, 2);
+    gpio_put(chipSelectPin, 1);
   }
-  gpio_put(chipSelectPin, 1);
 }
 
 int Pinnacle::ReadRegister(int chipSelectPin, PinnacleRegister reg) {
   uint8_t result;
 
-  if ((int)reg > 0x20) {
+  if ((int)reg >= 0x20) {
     WriteRegister(chipSelectPin,
                   PinnacleRegister::EXTENDED_REGISTER_ADDRESS_HIGH,
                   int(reg) >> 8);

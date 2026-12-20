@@ -34,6 +34,7 @@ struct PicoTimer {
   void AcknowledgeAlarmInterrupt(uint32_t alarmIndex) {
     interrupt &= ~(1 << alarmIndex);
   }
+  void DisarmAlarm(uint32_t alarmIndex) { armed &= ~(1 << alarmIndex); }
   void SetAlarmAfterDelayInMicroseconds(uint32_t alarmIndex, uint32_t delay) {
     alarms[alarmIndex] = timerawl + delay;
   }

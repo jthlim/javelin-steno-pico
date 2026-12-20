@@ -12,6 +12,7 @@
 #include <hardware/clocks.h>
 #include <hardware/gpio.h>
 #include <hardware/pio.h>
+#include <hardware/sync.h>
 #include <hardware/timer.h>
 
 //---------------------------------------------------------------------------
@@ -216,18 +217,23 @@ void PicoSplit::SplitData::SendTxBuffer() {
 }
 
 void PicoSplit::SplitData::OnReceiveFailed() {
+  state = State::PROCESSING;
+
   const uint32_t timeoutCount =
       Split::IsMaster() ? RETRY_TIMEOUT_US / MASTER_RECEIVE_TIMEOUT_US
                         : RETRY_TIMEOUT_US / SLAVE_RECEIVE_TIMEOUT_US;
   if (++retryCount > timeoutCount) {
-    isConnected = false;
     updateSendData = true;
     retryCount = 0;
-    metrics[SplitMetricId::CONNECTION_RESET_COUNT]++;
+    if (isConnected) {
+      isConnected = false;
+      metrics[SplitMetricId::CONNECTION_RESET_COUNT]++;
 
-    RxBuffer::OnConnectionReset();
-    TxBuffer::OnConnectionReset();
-    ButtonScriptManager::ExecuteScript(ButtonScriptId::PAIR_CONNECTION_UPDATE);
+      RxBuffer::OnConnectionReset();
+      TxBuffer::OnConnectionReset();
+      ButtonScriptManager::ExecuteScript(
+          ButtonScriptId::PAIR_CONNECTION_UPDATE);
+    }
   }
 
   if (IsMaster()) {
@@ -250,6 +256,7 @@ void PicoSplit::SplitData::OnReceiveSucceeded(bool sendNextPacket) {
 
 bool PicoSplit::SplitData::ProcessReceive() {
   const size_t dma3Count = dma3->count;
+  __mem_fence_acquire();
   const size_t receivedWordCount =
       sizeof(RxBuffer) / sizeof(uint32_t) - dma3Count;
 
@@ -273,6 +280,7 @@ bool PicoSplit::SplitData::ProcessReceive() {
     }
 
     lastRxId = rxBuffer.header.transferId;
+    state = State::PROCESSING;
 
     if (!isConnected) [[unlikely]] {
       isConnected = true;
@@ -311,7 +319,8 @@ void PicoSplit::SplitData::Update() {
     break;
 
   case State::SENDING:
-    // Do nothing, wait until TxIrqHandler happens.
+  case State::PROCESSING:
+    // Do nothing, wait until TxIrqHandler or current processing finishes.
     break;
 
   case State::RECEIVING:

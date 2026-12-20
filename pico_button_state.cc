@@ -251,7 +251,6 @@ void PicoButtonState::UpdateInternal() {
   }
 
   const uint32_t now = Clock::GetMilliseconds();
-  instance.keyPressedTime = now;
   instance.queue.Add(TimedButtonState{
       .timestamp = now,
       .state = debounced.value,

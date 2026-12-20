@@ -105,7 +105,8 @@ inline uint32_t MasterTask::GetScriptTime() const {
 #if JAVELIN_SPLIT
   if (slaveStates.IsNotEmpty()) {
     if (PicoButtonState::IsEmpty() ||
-        slaveStates.Front().timestamp <= PicoButtonState::Front().timestamp) {
+        int32_t(slaveStates.Front().timestamp -
+                PicoButtonState::Front().timestamp) <= 0) {
       return slaveStates.Front().timestamp;
     } else {
       return PicoButtonState::Front().timestamp;
@@ -149,13 +150,12 @@ void MasterTask::Update() {
   Pinnacle::Update();
   PicoEncoderState::Update();
 
-  const uint32_t scriptTime = GetScriptTime();
-
   if (shouldProcessQueue) {
     shouldProcessQueue = false;
     ProcessQueue();
   }
 
+  const uint32_t scriptTime = GetScriptTime();
   ButtonScriptManager::GetInstance().Tick(scriptTime);
 }
 
@@ -166,7 +166,8 @@ void MasterTask::ProcessQueue() {
 
     if (slaveStates.IsNotEmpty()) {
       if (PicoButtonState::IsEmpty() ||
-          PicoButtonState::Front().timestamp >= slaveStates.Front().timestamp) {
+          int32_t(PicoButtonState::Front().timestamp -
+                  slaveStates.Front().timestamp) >= 0) {
         const TimedButtonState &front = slaveStates.RemoveFront();
         scriptTime = front.timestamp;
         slaveState = front.state;
@@ -177,10 +178,12 @@ void MasterTask::ProcessQueue() {
         PicoButtonState::RemoveFront();
       }
     } else if (PicoButtonState::IsNotEmpty()) {
-      if (IsWaitingForSlaveTimestamp() &&
-          PicoButtonState::Front().timestamp > slaveTimestamp &&
-          (PicoButtonState::Front().timestamp - slaveTimestamp < 2048)) {
-        break;
+      if (IsWaitingForSlaveTimestamp()) {
+        const uint32_t delta =
+            PicoButtonState::Front().timestamp - slaveTimestamp;
+        if (0 < delta && delta < 2048) {
+          break;
+        }
       }
       const TimedButtonState &front = PicoButtonState::Front();
       scriptTime = front.timestamp;
@@ -248,7 +251,7 @@ void SlaveTask::OnTransmitConnected() {
 void SlaveTask::OnDataReceived(const void *data, size_t length) {
   needsTransmit = true;
   const uint32_t masterTimestamp = *(uint32_t *)data;
-  const int32_t offset = masterTimestamp - Clock::GetMilliseconds();
+  const uint32_t offset = masterTimestamp - Clock::GetMilliseconds();
 
   timestampOffsets[timestampOffsetIndex++ & (TIMESTAMP_HISTORY_COUNT - 1)] =
       offset;
@@ -258,14 +261,14 @@ void SlaveTask::OnDataReceived(const void *data, size_t length) {
     // re-evaluate the masterTimestampOffset every 64 samples.
     masterTimestampOffset = timestampOffsets[0];
     for (size_t i = 1; i < TIMESTAMP_HISTORY_COUNT; ++i) {
-      if (timestampOffsets[i] > masterTimestampOffset) {
+      if (int32_t(timestampOffsets[i] - masterTimestampOffset) > 0) {
         masterTimestampOffset = timestampOffsets[i];
       }
     }
   } else if (updateMasterTimestampOffset) {
     masterTimestampOffset = offset;
     updateMasterTimestampOffset = false;
-  } else if (offset > masterTimestampOffset) {
+  } else if (int32_t(offset - masterTimestampOffset) > 0) {
     masterTimestampOffset = offset;
   }
 }
@@ -290,9 +293,10 @@ void SlaveTask::UpdateQueue() {
   do {
     const TimedButtonState &buttonStateEntry = PicoButtonState::Front();
 
-    if (!buffers.IsFull()) {
-      buffers.Add(buttonStateEntry);
+    if (buffers.IsFull()) {
+      buffers.RemoveFront();
     }
+    buffers.Add(buttonStateEntry);
 
     ButtonScriptManager::GetInstance().Update(buttonStateEntry.state,
                                               buttonStateEntry.timestamp);

@@ -43,6 +43,36 @@ void StenoStrokeCapture::Process(const StenoKeyState &value,
   }
 }
 
+void StenoStrokeCapture::Update(int displayId, bool onStrokeInput) {
+  switch (autoDraw[displayId]) {
+  case AutoDraw::NONE:
+    // Do nothing
+    break;
+  case AutoDraw::PAPER_TAPE:
+    DisplayDriver::DrawPaperTape(displayId, strokes,
+                                 strokeCount > MAXIMUM_STROKE_COUNT
+                                     ? MAXIMUM_STROKE_COUNT
+                                     : strokeCount);
+    break;
+  case AutoDraw::STENO_LAYOUT:
+    DisplayDriver::DrawStenoLayout(displayId,
+                                   strokeCount == 0 ? StenoStroke(0)
+                                   : strokeCount < MAXIMUM_STROKE_COUNT
+                                       ? strokes[strokeCount - 1]
+                                       : strokes[MAXIMUM_STROKE_COUNT - 1]);
+    break;
+  case AutoDraw::WPM:
+    if (!onStrokeInput) {
+      DrawWpm(displayId);
+    }
+    break;
+
+  case AutoDraw::STROKES:
+    DrawStrokes(displayId);
+    break;
+  }
+}
+
 void StenoStrokeCapture::Update(bool onStrokeInput) {
 #if JAVELIN_SPLIT
   for (int displayId = 0; displayId < 2; ++displayId) {
@@ -50,33 +80,7 @@ void StenoStrokeCapture::Update(bool onStrokeInput) {
   const int displayId = 0;
   {
 #endif
-    switch (autoDraw[displayId]) {
-    case AutoDraw::NONE:
-      // Do nothing
-      break;
-    case AutoDraw::PAPER_TAPE:
-      DisplayDriver::DrawPaperTape(displayId, strokes,
-                                   strokeCount > MAXIMUM_STROKE_COUNT
-                                       ? MAXIMUM_STROKE_COUNT
-                                       : strokeCount);
-      break;
-    case AutoDraw::STENO_LAYOUT:
-      DisplayDriver::DrawStenoLayout(displayId,
-                                     strokeCount == 0 ? StenoStroke(0)
-                                     : strokeCount < MAXIMUM_STROKE_COUNT
-                                         ? strokes[strokeCount - 1]
-                                         : strokes[MAXIMUM_STROKE_COUNT - 1]);
-      break;
-    case AutoDraw::WPM:
-      if (!onStrokeInput) {
-        DrawWpm(displayId);
-      }
-      break;
-
-    case AutoDraw::STROKES:
-      DrawStrokes(displayId);
-      break;
-    }
+    Update(displayId, onStrokeInput);
   }
 }
 
@@ -92,7 +96,7 @@ void StenoStrokeCapture::SetAutoDraw(int displayId, AutoDraw autoDrawId) {
     lastWpm[displayId] = -1;
   }
   autoDraw[displayId] = autoDrawId;
-  Update(false);
+  Update(displayId, false);
 #if JAVELIN_SPLIT
   SetWpmTimer(autoDraw[0] == AutoDraw::WPM || autoDraw[1] == AutoDraw::WPM);
 #else

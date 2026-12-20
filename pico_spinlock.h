@@ -1,6 +1,7 @@
 //---------------------------------------------------------------------------
 
 #pragma once
+#include <hardware/sync.h>
 #include <stdint.h>
 
 //---------------------------------------------------------------------------
@@ -11,9 +12,13 @@ public:
     while (spinlock == 0) {
       // Busy wait.
     }
+    __mem_fence_acquire();
   }
 
-  void Unlock() { spinlock = (intptr_t)(this); }
+  void Unlock() {
+    __mem_fence_release();
+    spinlock = (intptr_t)(this);
+  }
 
 private:
   volatile uint32_t spinlock;

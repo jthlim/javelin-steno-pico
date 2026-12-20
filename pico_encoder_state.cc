@@ -42,22 +42,18 @@ int EncoderPins::ReadState() const {
 
 //---------------------------------------------------------------------------
 
-PicoEncoderState::PicoEncoderState()
+void PicoEncoderState::InitializeInternal() {
 #if JAVELIN_SPLIT
 #if JAVELIN_ENCODER_LEFT_COUNT == JAVELIN_ENCODER_RIGHT_COUNT
-    : localEncoderCount(JAVELIN_ENCODER_LEFT_COUNT),
+  localEncoderCount = JAVELIN_ENCODER_LEFT_COUNT;
 #else
-    : localEncoderCount(Split::IsLeft() ? JAVELIN_ENCODER_LEFT_COUNT
-                                        : JAVELIN_ENCODER_RIGHT_COUNT),
+  localEncoderCount = Split::IsLeft() ? JAVELIN_ENCODER_LEFT_COUNT
+                                      : JAVELIN_ENCODER_RIGHT_COUNT;
 #endif
-      localEncoderOffset(Split::IsLeft() ? 0 : JAVELIN_ENCODER_LEFT_COUNT)
+  localEncoderOffset = Split::IsLeft() ? 0 : JAVELIN_ENCODER_LEFT_COUNT;
 #else // JAVELIN_SPLIT
-    : localEncoderCount(sizeof(ENCODER_PINS) / sizeof(*ENCODER_PINS))
+  localEncoderCount = sizeof(ENCODER_PINS) / sizeof(*ENCODER_PINS);
 #endif
-{
-}
-
-void PicoEncoderState::InitializeInternal() {
 
   // The encoder look up tables are used to provide a value when old state
   // changes to new state. The index in the lookup table is 4*newState +
@@ -151,10 +147,10 @@ void PicoEncoderState::UpdateInternal() {
 #if JAVELIN_SPLIT && !JAVELIN_SPLIT_IS_MASTER
 
   for (size_t i = 0; i < localEncoderCount; ++i) {
-    const int delta = deltas[i + localEncoderOffset];
+    const int8_t delta = deltas[i + localEncoderOffset];
     if (delta != lastDeltas[i + localEncoderOffset]) {
       CallScript(i + localEncoderOffset,
-                 delta - lastDeltas[i + localEncoderOffset]);
+                 (int8_t)(delta - lastDeltas[i + localEncoderOffset]));
       lastDeltas[i + localEncoderOffset] = delta;
     }
   }
@@ -284,7 +280,12 @@ void PicoEncoderState::SetEncoderConfiguration_Binding(
     return;
   }
 
-  uint8_t decodeBuffer[256];
+  uint8_t decodeBuffer[30];
+  if (Str::Length(p) >= sizeof(decodeBuffer) * 4 / 3) {
+    Console::Printf("ERR Bad configuration data\n%s\n", instructions);
+    return;
+  }
+
   const size_t byteCount = Base64::Decode(decodeBuffer, (const uint8_t *)p + 1);
   if (byteCount != 16) {
     Console::Printf("ERR Bad configuration data\n%s\n", instructions);

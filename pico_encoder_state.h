@@ -45,8 +45,6 @@ public:
                                               const char *commandLine);
 
 private:
-  PicoEncoderState();
-
   uint8_t localEncoderCount;
 #if JAVELIN_SPLIT
   uint8_t localEncoderOffset;

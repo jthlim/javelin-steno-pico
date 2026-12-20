@@ -35,7 +35,6 @@ private:
   bool isInInterrupt;
 #endif
 
-  uint32_t keyPressedTime;
   GlobalDeferredDebounce<ButtonState> debouncer;
   CyclicQueue<TimedButtonState, QUEUE_COUNT> queue;
 

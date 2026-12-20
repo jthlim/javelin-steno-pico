@@ -21,7 +21,8 @@ void ConsoleWriter::Write(const char *data, size_t length) {
     }
 
 #if JAVELIN_SPLIT && JAVELIN_SPLIT_IS_MASTER
-    if (SplitUsbStatus::GetRemoteUsbStatus().IsSerialConsoleActive()) {
+    if (Split::IsPairConnected() &&
+        SplitUsbStatus::GetRemoteUsbStatus().IsSerialConsoleActive()) {
       SplitSerialBuffer::Add(data, length);
       return;
     }
@@ -45,7 +46,10 @@ void ConsoleWriter::Write(const char *data, size_t length) {
 
   case ConnectionId::SERIAL_CONSOLE_PAIR:
 #if JAVELIN_SPLIT && JAVELIN_SPLIT_IS_MASTER
-    SplitSerialBuffer::Add(data, length);
+    if (Split::IsPairConnected() &&
+        SplitUsbStatus::GetRemoteUsbStatus().IsSerialConsoleActive()) {
+      SplitSerialBuffer::Add(data, length);
+    }
 #endif
     return;
   }

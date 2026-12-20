@@ -28,6 +28,7 @@ public:
   void Process(const StenoKeyState &value, StenoAction action) override;
 
   void Update(bool onStrokeInput);
+  void Update(int displayId, bool onStrokeInput);
 
   void SetAutoDraw(int displayId, AutoDraw autoDrawId);
 

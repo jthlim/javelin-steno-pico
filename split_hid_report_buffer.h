@@ -42,6 +42,7 @@ private:
 
     virtual void UpdateBuffer(TxBuffer &buffer);
     virtual void OnTransmitConnected() { dirty = true; }
+    virtual void OnReceiveConnectionReset() { bufferSize.value = 0; }
     virtual void OnDataReceived(const void *data, size_t length);
   };
 
@@ -56,6 +57,25 @@ private:
                                           public SplitTxHandler,
                                           public SplitRxHandler {
     SplitHidReportBufferSize bufferSize;
+    uint16_t queuedCount[sizeof(HidBufferSize::available)] = {};
+
+    size_t GetQueuedCount(size_t interface) const {
+      return queuedCount[interface];
+    }
+
+    void AddEntry(QueueEntry<EntryData> *entry) {
+      if (entry->data.interface < sizeof(HidBufferSize::available)) {
+        queuedCount[entry->data.interface]++;
+      }
+      Queue<EntryData>::AddEntry(entry);
+    }
+
+    void RemoveHead() {
+      if (head->data.interface < sizeof(HidBufferSize::available)) {
+        queuedCount[head->data.interface]--;
+      }
+      Queue<EntryData>::RemoveHead();
+    }
 
     void Add(uint8_t interface, uint8_t reportId, const uint8_t *data,
              size_t length);
@@ -79,7 +99,8 @@ private:
 
 class SplitHidReportBuffer {
 public:
-  static void Add(const uint8_t *data) {}
+  static void Add(uint8_t interface, uint8_t reportId, const uint8_t *data,
+                  size_t length) {}
   static void Update() {}
 
   static void RegisterMasterHandlers() {}

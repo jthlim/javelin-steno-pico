@@ -8,6 +8,10 @@
 
 //---------------------------------------------------------------------------
 
+PicoDma *const dma = dma0;
+
+//---------------------------------------------------------------------------
+
 void PicoCrc32::Initialize() {
   // Writing to ROM address 0 seems to work fine as a no-op.
   dma0->destination = 0;
@@ -22,9 +26,9 @@ void PicoCrc32::Initialize() {
   sniff->control = sniffControl;
 }
 
-uint32_t PicoCrc32::Hash(const void *data, size_t length, PicoDma *dma) {
+uint32_t PicoCrc32::Hash(const void *data, size_t length) {
 #if JAVELIN_THREADS
-  spinlock8->Lock();
+  spinlock26->Lock();
 #endif
 
   dma->source = data;
@@ -32,7 +36,6 @@ uint32_t PicoCrc32::Hash(const void *data, size_t length, PicoDma *dma) {
   sniff->data = 0xffffffff;
 
   const bool use32BitTransfer = ((intptr_t(data) | length) & 3) == 0;
-  PicoDmaControl control;
   if (use32BitTransfer) {
     length >>= 2;
     constexpr PicoDmaControl dmaControl32BitTransfer = {
@@ -63,7 +66,7 @@ uint32_t PicoCrc32::Hash(const void *data, size_t length, PicoDma *dma) {
   const uint32_t value = sniff->data;
 
 #if JAVELIN_THREADS
-  spinlock8->Unlock();
+  spinlock26->Unlock();
 #endif
 
   return value;
@@ -72,7 +75,7 @@ uint32_t PicoCrc32::Hash(const void *data, size_t length, PicoDma *dma) {
 //---------------------------------------------------------------------------
 
 uint32_t Crc32::Hash(const void *v, size_t count) {
-  return PicoCrc32::Hash(v, count, dma0);
+  return PicoCrc32::Hash(v, count);
 }
 
 //---------------------------------------------------------------------------

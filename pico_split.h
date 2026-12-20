@@ -21,11 +21,12 @@ private:
       READY_TO_SEND,
       SENDING,
       RECEIVING,
+      PROCESSING,
     };
 
     SplitData();
 
-    State state;
+    volatile State state;
     bool updateSendData = true;
     bool isConnected = false;
     uint8_t retryCount;

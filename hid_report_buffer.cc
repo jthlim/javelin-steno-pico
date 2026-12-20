@@ -29,7 +29,7 @@ bool HidReportBufferBase::ProcessReport(uint8_t reportId, const uint8_t *data,
       SplitUsbStatus::GetLocalUsbStatus().IsBootProtocol()) {
     if (reportId != KEYBOARD_PAGE_REPORT_ID) {
       // Discard it.
-      return true;
+      return false;
     }
     BootHid::ConvertKeyboardToBoot(bootReport, data);
     reportId = 0;
@@ -97,8 +97,8 @@ void HidReportBufferBase::SendNextReport() {
     const size_t entryIndex = startIndex & (NUMBER_OF_ENTRIES - 1);
     const Entry *entry = GetEntry(entryIndex);
 
-    reportsSentCount[instanceNumber]++;
     if (ProcessReport(entry->reportId, entry->data, entry->length)) {
+      reportsSentCount[instanceNumber]++;
       return;
     }
   }

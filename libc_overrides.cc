@@ -67,7 +67,7 @@ extern "C" [[gnu::naked]] size_t strlen(const char *p) {
   // spell-checker: disable
   asm volatile(R"(
     add.w r3, r0, #4 // Force wide version to align loop below without nop.
-    ldr   r2, =#0xfefefefe
+    mov   r2, #0xfefefefe
 
   1: // Process 4 bytes
     ldr     r1, [r0], #4

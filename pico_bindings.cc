@@ -6,6 +6,7 @@
 #include "javelin/build_date.h"
 #include "javelin/button_script_manager.h"
 #include "javelin/clock.h"
+#include "javelin/common/cycle_count.h"
 #include "javelin/common/parameter.h"
 #include "javelin/config_block.h"
 #include "javelin/console.h"
@@ -241,21 +242,21 @@ void SetStenoTrigger(void *context, const char *commandLine) {
   ButtonScriptManager::ExecuteScript(ButtonScriptId::STENO_MODE_UPDATE);
 }
 
-#include "javelin/arm/systick.h"
 void Time_Binding(void *context, const char *commandLine) {
   const char *p = strchr(commandLine, ' ');
   if (p == nullptr) {
-    Console::Printf("ERR No command specified");
+    Console::Printf("ERR No command specified\n\n");
     return;
   }
 
   ++p;
-  sysTick->EnableCycleCount();
-  const uint32_t t0 = sysTick->ReadCycleCount();
+  CycleCount::Enable();
+  const uint32_t t0 = CycleCount::Read();
   Console::RunCommand(p, ConsoleWriter::instance);
-  const uint32_t t1 = sysTick->ReadCycleCount();
+  const uint32_t t1 = CycleCount::Read();
 
-  const uint32_t delta = (t1 - t0) & 0xffffff;
+  const uint32_t delta = CycleCount::Delta(t0, t1);
+  CycleCount::Disable();
 
   const uint32_t systemClockMhz =
       frequency_count_mhz(CLOCKS_FC0_SRC_VALUE_CLK_SYS);
@@ -408,13 +409,13 @@ static void PrintStenoTrigger_Binding() {
 
 static constexpr DynamicParameterData DYNAMIC_PARAMETER_DATA[] = {
     {"available_asset_storage", &AssetManager::PrintFreeSize_Binding},
-#if JAVELIN_USE_EMBEDDED_STENO
+#if JAVELIN_USE_HOST_LAYOUT
     {"available_host_layouts", &HostLayouts::PrintAvailableHostLayouts_Binding},
 #endif
     {"date_time", &RTC::PrintDateTime_Binding},
     {"date_time_valid", &RTC::PrintDateTimeValid_Binding},
     {"firmware_build_date", &PrintFirmwareBuildDate_Binding},
-#if JAVELIN_USE_EMBEDDED_STENO
+#if JAVELIN_USE_HOST_LAYOUT
     {"host_layout", &HostLayouts::PrintHostLayout_Binding},
 #endif
     {"keyboard_protocol", &MainReportBuilder::GetKeyboardProtocol_Binding},
@@ -540,11 +541,15 @@ void InitJavelinSlave() {
 }
 
 void InitJavelinMaster() {
-  const StenoConfigBlock *config = STENO_CONFIG_BLOCK_ADDRESS;
+  const StenoConfigBlock *const config = STENO_CONFIG_BLOCK_ADDRESS;
+
+  MainReportBuilder::instance.SetConfiguration(config->hidCompatibilityMode);
+
+#if JAVELIN_USE_HOST_LAYOUT
+  HostLayouts::SetData(*HOST_LAYOUTS_ADDRESS);
+#endif
 
 #if JAVELIN_USE_EMBEDDED_STENO
-  MainReportBuilder::instance.SetConfiguration(config->hidCompatibilityMode);
-  HostLayouts::SetData(*HOST_LAYOUTS_ADDRESS);
   WordList::instance.SetData(*(const WordListData *)STENO_WORD_LIST_ADDRESS);
   StenoStroke::SetLanguage(SYSTEM_ADDRESS->keys);
 
@@ -636,7 +641,10 @@ void InitJavelinMaster() {
       "Sets the current steno trigger [\"first_up\", \"all_up\"]",
       SetStenoTrigger, nullptr);
   MainReportBuilder::instance.AddConsoleCommands(console);
+#if JAVELIN_USE_HOST_LAYOUT
+
   HostLayouts::AddConsoleCommands(console);
+#endif
 #if JAVELIN_USE_EMBEDDED_STENO
   engine->AddConsoleCommands(console);
   console.RegisterCommand("print_system", "Prints stenography system data",
@@ -644,7 +652,9 @@ void InitJavelinMaster() {
 #endif
 
 #if JAVELIN_USE_EMBEDDED_STENO
+#if JAVELIN_USE_USER_DICTIONARY
   userDictionary->AddConsoleCommands(console);
+#endif
 
   StenoProcessorElement *processorElement = engine;
   if (config->useJeffModifiers) {

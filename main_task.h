@@ -45,9 +45,6 @@ private:
 #endif
   ButtonState localState;
 
-  // TODO: Remove.
-  GlobalDeferredDebounce<ButtonState> debouncer;
-
   void ProcessQueue();
   uint32_t GetScriptTime() const;
 
@@ -75,14 +72,11 @@ private:
   bool needsTransmit;
   bool updateMasterTimestampOffset;
   uint8_t timestampOffsetIndex;
-  int32_t masterTimestampOffset;
-  int32_t timestampOffsets[TIMESTAMP_HISTORY_COUNT];
+  uint32_t masterTimestampOffset;
+  uint32_t timestampOffsets[TIMESTAMP_HISTORY_COUNT];
 
   static constexpr size_t BUFFER_COUNT = 32;
   CyclicQueue<TimedButtonState, BUFFER_COUNT> buffers;
-
-  // Temp -- remove.
-  GlobalDeferredDebounce<ButtonState> debouncer;
 
   void UpdateQueue();
 

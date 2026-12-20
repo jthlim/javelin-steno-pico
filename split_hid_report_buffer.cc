@@ -20,16 +20,23 @@ SplitHidReportBuffer::SplitHidReportBufferData SplitHidReportBuffer::instance;
 
 //---------------------------------------------------------------------------
 
+static uint8_t CalculateAvailable(size_t bufferAvailable, size_t queued) {
+  return bufferAvailable > queued ? bufferAvailable - queued : 0;
+}
+
 void SplitHidReportBuffer::SplitHidReportBufferSize::UpdateBuffer(
     TxBuffer &buffer) {
   HidBufferSize newBufferSize;
   newBufferSize.value = 0;
-  newBufferSize.available[ITF_NUM_KEYBOARD] =
-      MainReportBuilder::instance.GetAvailableBufferCount();
-  newBufferSize.available[ITF_NUM_CONSOLE] =
-      ConsoleReportBuffer::instance.GetAvailableBufferCount();
-  newBufferSize.available[ITF_NUM_PLOVER_HID] =
-      PloverHidReportBuffer::instance.GetAvailableBufferCount();
+  newBufferSize.available[ITF_NUM_KEYBOARD] = CalculateAvailable(
+      MainReportBuilder::instance.GetAvailableBufferCount(),
+      instance.GetQueuedCount(ITF_NUM_KEYBOARD));
+  newBufferSize.available[ITF_NUM_CONSOLE] = CalculateAvailable(
+      ConsoleReportBuffer::instance.GetAvailableBufferCount(),
+      instance.GetQueuedCount(ITF_NUM_CONSOLE));
+  newBufferSize.available[ITF_NUM_PLOVER_HID] = CalculateAvailable(
+      PloverHidReportBuffer::instance.GetAvailableBufferCount(),
+      instance.GetQueuedCount(ITF_NUM_PLOVER_HID));
 
   if (!dirty && newBufferSize.value == bufferSize.value) {
     return;
@@ -45,7 +52,15 @@ void SplitHidReportBuffer::SplitHidReportBufferSize::UpdateBuffer(
 
 void SplitHidReportBuffer::SplitHidReportBufferSize::OnDataReceived(
     const void *data, size_t length) {
-  bufferSize = *(HidBufferSize *)data;
+  if (length < sizeof(HidBufferSize)) {
+    return;
+  }
+
+  const HidBufferSize received = *(const HidBufferSize *)data;
+  for (size_t i = 0; i < sizeof(HidBufferSize::available); ++i) {
+    bufferSize.available[i] =
+        CalculateAvailable(received.available[i], instance.GetQueuedCount(i));
+  }
 }
 
 //---------------------------------------------------------------------------

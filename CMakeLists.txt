@@ -5,7 +5,7 @@ set(NAME javelin-steno-pico)
 set(JAVELIN_BOARD "" CACHE STRING "Target board, e.g. \"uni_v4\"")
 
 if ("${JAVELIN_BOARD}" STREQUAL "")
-  message(FATAL_ERROR, "Target board (e.g. 'uni_v4') must be specified")
+  message(FATAL_ERROR "Target board (e.g. 'uni_v4') must be specified")
 endif()
 
 add_definitions(

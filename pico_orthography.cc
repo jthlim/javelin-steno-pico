@@ -7,8 +7,8 @@
 
 #if USE_ORTHOGRAPHY_CACHE
 
-void StenoCompiledOrthography::LockCache() { spinlock9->Lock(); }
-void StenoCompiledOrthography::UnlockCache() { spinlock9->Unlock(); }
+void StenoCompiledOrthography::LockCache() { spinlock27->Lock(); }
+void StenoCompiledOrthography::UnlockCache() { spinlock27->Unlock(); }
 
 #endif
 

@@ -97,6 +97,9 @@ extern "C" void tud_resume_cb(void) {
 // Invoked when received SET_PROTOCOL request
 // protocol is either HID_PROTOCOL_BOOT (0) or HID_PROTOCOL_REPORT (1)
 extern "C" void tud_hid_set_protocol_cb(uint8_t instance, uint8_t protocol) {
+  if (instance != ITF_NUM_KEYBOARD) {
+    return;
+  }
   SplitUsbStatus::instance.SetReportProtocol(protocol != 0);
   Connection::UpdateKeyboardProtocol();
 }
@@ -136,14 +139,19 @@ extern "C" void tud_hid_set_report_cb(uint8_t instance, uint8_t reportId,
                                       const uint8_t *buffer,
                                       uint16_t bufferSize) {
   switch (instance) {
-  case ITF_NUM_KEYBOARD:
+  case ITF_NUM_KEYBOARD: {
+    const uint8_t expectedReportId =
+        SplitUsbStatus::GetLocalUsbStatus().IsBootProtocol()
+            ? 0
+            : KEYBOARD_PAGE_REPORT_ID;
     if (reportType != HID_REPORT_TYPE_OUTPUT ||
-        reportId != KEYBOARD_PAGE_REPORT_ID || bufferSize < 1) {
+        reportId != expectedReportId || bufferSize < 1) {
       return;
     }
     SplitUsbStatus::instance.SetKeyboardLedStatus(
         *(KeyboardLedStatus *)&buffer[0]);
     break;
+  }
 
   case ITF_NUM_CONSOLE:
     ConsoleInputBuffer::Add(buffer, bufferSize, ConnectionId::USB);
@@ -180,11 +188,16 @@ static void InitializeInterruptUpdate() {
 }
 
 static void StartInterruptUpdate() {
-  timer->EnableAlarmInterrupt(0);
+  timer->AcknowledgeAlarmInterrupt(0);
   timer->SetAlarmAfterDelayInMicroseconds(0, 3'000);
+  timer->EnableAlarmInterrupt(0);
 }
 
-static void StopInterruptUpdate() { timer->DisableAlarmInterrupt(0); }
+static void StopInterruptUpdate() {
+  timer->DisableAlarmInterrupt(0);
+  timer->DisarmAlarm(0);
+  timer->AcknowledgeAlarmInterrupt(0);
+}
 
 //---------------------------------------------------------------------------
 

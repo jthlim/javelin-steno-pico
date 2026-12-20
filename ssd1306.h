@@ -35,7 +35,9 @@ private:
   class Ssd1306Control;
   class Ssd1306Data;
 
-  static uint16_t dmaBuffer[JAVELIN_OLED_WIDTH * JAVELIN_OLED_HEIGHT / 8 + 1];
+  static uint16_t dmaBuffer[JAVELIN_DISPLAY_SCREEN_WIDTH *
+                                JAVELIN_DISPLAY_SCREEN_HEIGHT / 8 +
+                            1];
 
   static bool IsI2cTxReady();
   static void WaitForI2cTxReady();

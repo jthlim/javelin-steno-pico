@@ -25,8 +25,12 @@ void ConsoleReportBuffer::SendData(const uint8_t *data, size_t length) {
     length -= bytesToAdd;
 
     if (bufferSize == MAX_BUFFER_SIZE) {
-      reportBuffer.SendReport(0, buffer, MAX_BUFFER_SIZE);
+      // Copy to a local buffer and reset bufferSize before SendReport to
+      // prevent reentrant writes from corrupting or duplicating the packet.
+      uint8_t report[MAX_BUFFER_SIZE];
+      memcpy(report, buffer, MAX_BUFFER_SIZE);
       bufferSize = 0;
+      reportBuffer.SendReport(0, report, MAX_BUFFER_SIZE);
     }
 
     if (length == 0) {
@@ -51,10 +55,13 @@ void ConsoleReportBuffer::SendData(const uint8_t *data, size_t length) {
 
 void ConsoleReportBuffer::Flush() {
   if (bufferSize > 0) {
-    const int remaining = MAX_BUFFER_SIZE - bufferSize;
-    memset(buffer + bufferSize, 0, remaining);
-    reportBuffer.SendReport(0, buffer, MAX_BUFFER_SIZE);
+    // Copy to a local buffer and reset bufferSize before SendReport to
+    // prevent reentrant writes from corrupting or duplicating the packet.
+    uint8_t report[MAX_BUFFER_SIZE];
+    memcpy(report, buffer, bufferSize);
+    memset(report + bufferSize, 0, MAX_BUFFER_SIZE - bufferSize);
     bufferSize = 0;
+    reportBuffer.SendReport(0, report, MAX_BUFFER_SIZE);
   }
 }
 

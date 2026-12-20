@@ -187,7 +187,9 @@ Ssd1306::Ssd1306Data Ssd1306::instances[2];
 Ssd1306::Ssd1306Data Ssd1306::instances[1];
 #endif
 
-uint16_t Ssd1306::dmaBuffer[JAVELIN_OLED_WIDTH * JAVELIN_OLED_HEIGHT / 8 + 1];
+uint16_t Ssd1306::dmaBuffer[JAVELIN_DISPLAY_SCREEN_WIDTH *
+                                JAVELIN_DISPLAY_SCREEN_HEIGHT / 8 +
+                            1];
 
 //---------------------------------------------------------------------------
 
@@ -402,21 +404,23 @@ void Ssd1306::Ssd1306Data::Update() {
 #if JAVELIN_OLED_ROTATION == 0 || JAVELIN_OLED_ROTATION == 180
   const uint8_t *s = canvas.buffer8;
   // Copy the frame buffer to DMA to the display.
-  for (size_t i = 0; i < JAVELIN_OLED_WIDTH * JAVELIN_OLED_HEIGHT / 8; ++i) {
+  for (size_t i = 0;
+       i < JAVELIN_DISPLAY_SCREEN_WIDTH * JAVELIN_DISPLAY_SCREEN_HEIGHT / 8;
+       ++i) {
     *d++ = *s++;
   }
 #elif JAVELIN_OLED_ROTATION == 90 || JAVELIN_OLED_ROTATION == 270
-  for (int frameBufferY = JAVELIN_OLED_WIDTH - 1; frameBufferY >= 0;
+  for (int frameBufferY = JAVELIN_DISPLAY_SCREEN_WIDTH - 1; frameBufferY >= 0;
        --frameBufferY) {
     const int shift = ~frameBufferY & 7;
 
     const uint8_t *s = &canvas.buffer8[frameBufferY / 8];
 
-    for (size_t y = 0; y < JAVELIN_OLED_HEIGHT / 8; ++y) {
+    for (size_t y = 0; y < JAVELIN_DISPLAY_SCREEN_HEIGHT / 8; ++y) {
       uint32_t pixelValue = 0;
       for (size_t i = 0; i < 8; ++i) {
         pixelValue = (pixelValue >> 1) | ((*s << shift) & 0x80);
-        s += JAVELIN_OLED_WIDTH / 8;
+        s += JAVELIN_DISPLAY_SCREEN_WIDTH / 8;
       }
       *d++ = pixelValue;
     }
@@ -428,7 +432,8 @@ void Ssd1306::Ssd1306Data::Update() {
   // Mark last byte as end of data.
   d[-1] |= 0x200;
 
-  SendDmaBuffer(JAVELIN_OLED_WIDTH * JAVELIN_OLED_HEIGHT / 8 + 1);
+  SendDmaBuffer(
+      JAVELIN_DISPLAY_SCREEN_WIDTH * JAVELIN_DISPLAY_SCREEN_HEIGHT / 8 + 1);
 }
 
 bool Ssd1306::Ssd1306Data::InitializeSsd1306() {
@@ -450,14 +455,15 @@ bool Ssd1306::Ssd1306Data::InitializeSsd1306() {
 #error Unsupported OLED rotation
 #endif
       Ssd1306Command::SET_MULTIPLEX_RATIO,
-      JAVELIN_OLED_HEIGHT - 1, // Display height - 1
+      JAVELIN_DISPLAY_SCREEN_HEIGHT - 1, // Display height - 1
       Ssd1306Command::SET_DISPLAY_OFFSET,
       0x00,
 
       Ssd1306Command::SET_COM_PIN_CONFIGURATION,
-#if (JAVELIN_OLED_WIDTH == 128 && JAVELIN_OLED_HEIGHT == 32)
+#if (JAVELIN_DISPLAY_SCREEN_WIDTH == 128 && JAVELIN_DISPLAY_SCREEN_HEIGHT == 32)
       0x02,
-#elif (JAVELIN_OLED_WIDTH == 128 && JAVELIN_OLED_HEIGHT == 64)
+#elif (JAVELIN_DISPLAY_SCREEN_WIDTH == 128 &&                                  \
+       JAVELIN_DISPLAY_SCREEN_HEIGHT == 64)
       0x12,
 #else
       0x02,
@@ -482,10 +488,10 @@ bool Ssd1306::Ssd1306Data::InitializeSsd1306() {
 
       Ssd1306Command::SET_COLUMN_ADDRESS,
       0,
-      JAVELIN_OLED_WIDTH - 1,
+      JAVELIN_DISPLAY_SCREEN_WIDTH - 1,
       Ssd1306Command::SET_PAGE_ADDRESS,
       0,
-      (JAVELIN_OLED_HEIGHT - 1) / 8,
+      (JAVELIN_DISPLAY_SCREEN_HEIGHT - 1) / 8,
   };
 
   return SendCommandList(COMMANDS, sizeof(COMMANDS));
